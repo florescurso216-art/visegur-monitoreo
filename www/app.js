@@ -4,9 +4,6 @@
 'use strict';
 const APP_VERSION = '1.1.0';
 const APP_NOMBRE = 'VISEGUR MOBILE';
-const MAX_DISP = 4;
-const ACT_HASH = '06d1065c332a5373e379ef5c6e3f8bbc1be8864250aa918d58ab0a12e797e95c';
-const ACT_SECRET = 'cb3355908565de312a1a37898fcee31cb579b28a66a43506';
 const ZIP_APP = 'VISEGUR-MOBILE';
 const DB_NAME = 'visegur-monitoreo';
 const DB_VERSION = 1;
@@ -173,11 +170,6 @@ const B32 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const toB32 = bytes => [...bytes].map(b => B32[b % 32]).join('');
 const normCod = c => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const sha256hex = async data => [...new Uint8Array(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? enc.encode(data) : data))].map(b => b.toString(16).padStart(2, '0')).join('');
-async function claveDe(codigo) {
-  const k = await crypto.subtle.importKey('raw', enc.encode(ACT_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode('VM1:' + normCod(codigo))));
-  return toB32(sig.slice(0, 12)).match(/.{4}/g).join('-');
-}
 async function codigoDispositivo() {
   let c = await cfgGet('dispositivo');
   if (!c) { const r = toB32(crypto.getRandomValues(new Uint8Array(8))); c = r.slice(0, 4) + '-' + r.slice(4); await cfgSet('dispositivo', c); }
@@ -185,22 +177,22 @@ async function codigoDispositivo() {
 }
 async function verificarActivacion() {
   const a = await cfgGet('activacion'); if (!a) return null;
-  const cod = await codigoDispositivo(); if (a.codigo !== cod) return null;
-  if (a.tipo === 'supervisor') return (await sha256hex(normCod(a.clave))) === ACT_HASH ? a : null;
-  return normCod(await claveDe(cod)) === normCod(a.clave) ? a : null;
+  return a.codigo === await codigoDispositivo() ? a : null;
+}
+// La clave de activación es la misma contraseña maestra que abre las claves de los monitores.
+async function claveValida(clave) {
+  const sg = await cfgGet('seguridad'); if (!sg) return false;
+  try { return await descifrar(await derivar(clave, sg.salt), sg.check) === 'VISEGUR-OK'; } catch { return false; }
 }
 async function vActivacion() {
-  const cod = await codigoDispositivo();
   let bloq = 0; try { bloq = +localStorage.getItem('actBloqueo') || 0; } catch { }
   return `<header class="top"><span style="flex:1"></span>${botonModo()}</header><main class="wrap" style="max-width:520px">
   <section class="brand"><div class="logo">${logoHTML()}</div><h2 class="marca"><span class="vis">VIS</span><span class="egur">EGUR</span> <span class="sa">MOBILE</span></h2><div class="sub">ACTIVACIÓN DEL DISPOSITIVO</div></section>
-  <section class="card" style="text-align:center"><div class="meta">Código de este dispositivo</div><div class="n" style="font-size:clamp(30px,9vw,40px)">${esc(cod)}</div>
-    <p class="nota">Enviale este código al supervisor para que te genere la clave de activación.</p>
-    <button class="btn sec chico" data-accion="copiar" data-valor="${esc(cod)}">Copiar código</button></section>
   <form id="factivar" class="card">
     ${bloq > Date.now() ? `<div class="aviso">Demasiados intentos incorrectos. Probá de nuevo a las ${esc(new Date(bloq).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }))}.</div>` : ''}
-    <label for="actclave">Clave de activación</label><input id="actclave" autocomplete="off" autocapitalize="characters" required placeholder="XXXX-XXXX-XXXX">
+    <label for="actclave">Clave de activación</label><input id="actclave" type="password" inputmode="numeric" autocomplete="off" required>
     <label for="actnombre">Nombre de este dispositivo</label><input id="actnombre" required placeholder="Ej.: Celular de Juan">
+    <p class="nota">Es la misma clave que se usa para ver las contraseñas de los monitores.</p>
     <div class="fila" style="margin-top:14px"><button class="btn" ${bloq > Date.now() ? 'disabled' : ''}>Activar</button></div>
     <p class="nota">La activación no borra ni modifica los datos guardados en el dispositivo.</p>
   </form>${pie()}</main>`;
@@ -210,40 +202,27 @@ function montarActivacion() {
   f.onsubmit = async e => {
     e.preventDefault();
     const clave = $('#actclave').value.trim(), nombre = $('#actnombre').value.trim(), cod = await codigoDispositivo();
-    let tipo = null;
-    if ((await sha256hex(normCod(clave))) === ACT_HASH) tipo = 'supervisor';
-    else if (normCod(clave) === normCod(await claveDe(cod))) tipo = 'usuario';
-    if (!tipo) {
+    const btn = $('button', f); btn.disabled = true; btn.textContent = 'Verificando…';
+    const valida = await claveValida(clave);
+    btn.disabled = false; btn.textContent = 'Activar';
+    if (!valida) {
       let n = 0; try { n = (+localStorage.getItem('actIntentos') || 0) + 1; localStorage.setItem('actIntentos', n); if (n >= MAX_INTENTOS) { localStorage.setItem('actBloqueo', Date.now() + BLOQUEO_MS); localStorage.setItem('actIntentos', 0); } } catch { }
       await registrar('Activación rechazada', 'Clave incorrecta', 'acceso');
-      await avisar('Clave incorrecta', 'La clave no corresponde a este dispositivo. Verificá que el supervisor la haya generado con el código ' + cod + '.');
+      await avisar('Clave incorrecta', 'La clave de activación no es correcta.');
       return render();
     }
     try { localStorage.removeItem('actIntentos'); localStorage.removeItem('actBloqueo'); } catch { }
-    const act = { codigo: cod, clave, tipo, nombre: nombre || 'Dispositivo', fecha: ahora() };
+    const act = { codigo: cod, nombre: nombre || 'Dispositivo', fecha: ahora() };
     await cfgSet('activacion', act);
-    if (tipo === 'supervisor') {
-      const lista = await cfgGet('dispositivos', []);
-      if (!lista.some(d => d.codigo === cod)) { lista.unshift({ codigo: cod, nombre: act.nombre + ' (supervisor)', fecha: ahora(), clave: '—' }); await cfgSet('dispositivos', lista); }
-    }
-    await registrar('Dispositivo activado', `${act.nombre} · ${cod} · ${tipo}`, 'acceso');
+    await registrar('Dispositivo activado', `${act.nombre} · ${cod}`, 'acceso');
     E.act = act; toast('Aplicación activada'); location.hash = ''; render();
   };
 }
 async function vDispositivos() {
-  const a = E.act, lista = await cfgGet('dispositivos', []);
-  const sup = a.tipo === 'supervisor';
-  return marco('Activación y dispositivos', `
-  <section class="card"><h3>Estado de este dispositivo</h3>
-    <ul class="det"><li><b>Estado:</b> <span class="chip ok">Activado y verificado</span></li><li><b>Nombre:</b> ${esc(a.nombre)}</li><li><b>Código:</b> ${esc(a.codigo)}</li><li><b>Tipo:</b> ${sup ? 'Supervisor (puede autorizar dispositivos)' : 'Usuario autorizado'}</li><li><b>Activado:</b> ${esc(fFecha(a.fecha))}</li></ul></section>
-  ${sup ? `<section class="card"><h3>Dispositivos autorizados (${lista.length} de ${MAX_DISP})</h3>
-    ${lista.map(d => `<div class="res" style="margin:8px 0;padding:12px"><div class="meta">${esc(d.nombre)}</div><div class="n" style="font-size:26px">${esc(d.codigo)}</div><ul class="det"><li><b>Clave:</b> <span class="clave">${esc(d.clave)}</span></li><li><b>Autorizado:</b> ${esc(fFecha(d.fecha))}</li></ul>
-      <div class="acc">${d.clave !== '—' ? `<button class="btn sec chico" data-accion="copiar" data-valor="${esc(d.clave)}">Copiar clave</button><button class="btn peligro chico" data-accion="quitarDisp" data-id="${esc(d.codigo)}">Quitar</button>` : '<span class="meta">Este dispositivo</span>'}</div></div>`).join('')}
-    ${lista.length < MAX_DISP ? `<form id="fdisp"><h3 style="margin-top:14px">Autorizar otro dispositivo</h3>
-      <label for="dnom">Nombre (persona o equipo)</label><input id="dnom" required placeholder="Ej.: Tablet de monitoreo">
-      <label for="dcod">Código que muestra ese dispositivo</label><input id="dcod" required autocapitalize="characters" placeholder="XXXX-XXXX">
-      <div class="fila" style="margin-top:12px"><button class="btn">Generar clave de activación</button></div></form>` : '<div class="aviso">Ya hay 4 dispositivos autorizados. Para agregar otro, quitá uno de la lista.</div>'}
-    <p class="nota">Cada clave sirve solo para el dispositivo cuyo código cargaste. Quitar un dispositivo de la lista libera el lugar, pero no lo desactiva a distancia: si se pierde un equipo, conviene cambiar la contraseña maestra de las claves.</p></section>` : ''}`);
+  const a = E.act;
+  return marco('Estado de activación', `
+  <section class="card"><ul class="det"><li><b>Estado:</b> <span class="chip ok">Activado</span></li><li><b>Dispositivo:</b> ${esc(a.nombre)}</li><li><b>Código interno:</b> ${esc(a.codigo)}</li><li><b>Activado el:</b> ${esc(fFecha(a.fecha))}</li></ul>
+  <p class="nota">La aplicación se activa con la misma clave que se usa para ver las contraseñas de los monitores. Si se cambia esa clave, los equipos ya activados siguen funcionando y los nuevos se activan con la clave nueva.</p></section>`);
 }
 
 /* ---------- interfaz: modales y avisos ---------- */
@@ -634,7 +613,7 @@ function vAdmin() {
     ${b('camaras', 'Administrar fotografías', 'Editá cada cámara para cambiar su foto')}
     ${b('descargas', 'Descargar información', 'Excel y PDF')}
     ${b('backup', 'Copia de seguridad y actualizaciones', 'Generar o importar ZIP para compartir')}
-    ${b('dispositivos', 'Activación y dispositivos', E.act?.tipo === 'supervisor' ? 'Autorizar hasta 4 dispositivos' : 'Ver estado de activación')}
+    ${b('dispositivos', 'Estado de activación', 'Ver datos de este dispositivo')}
     ${b('papelera', 'Papelera', 'Recuperar registros eliminados')}
     ${b('historial', 'Historial de cambios', 'Qué se modificó y cuándo')}
   </div>
@@ -1160,10 +1139,6 @@ const ACC = {
   async pdfPorSec() { const s = $('#dsec').value; if (!s) return; toast('Generando PDF…'); await guardarArchivo(`Camaras_${s.replace(/\W+/g, '_')}.pdf`, new Blob([await pdfCamaras('Cámaras del sector ' + s, camOrden(E.cam.filter(c => c.sector === s)))], { type: 'application/pdf' })); },
   async xlsPorSec() { const s = $('#dsec').value; if (!s) return; await guardarArchivo(`Camaras_${s.replace(/\W+/g, '_')}.xlsx`, xlsx('Cámaras', ENC_CAM, camOrden(E.cam.filter(c => c.sector === s)).map(filaCamXls))); },
   async descargarBackup() { toast('Preparando ZIP…'); const z = await generarZip(); await guardarArchivo(`VISEGUR_MOBILE_actualizacion_${hoyArchivo()}.zip`, z); await registrar('Actualización ZIP generada', `${E.cam.length} cámaras, ${E.tel.length} teléfonos`); },
-  async quitarDisp(cod) {
-    if (!await confirmar('Quitar dispositivo', `¿Quitar ${cod} de la lista de autorizados? Se libera el lugar para otro dispositivo.`, 'Quitar', true)) return;
-    await cfgSet('dispositivos', (await cfgGet('dispositivos', [])).filter(d => d.codigo !== cod)); await registrar('Dispositivo quitado', cod, 'acceso'); render();
-  },
   async cancelarActualizacion() { E.actualizacion = null; ir('backup'); },
   async aplicarActualizacion() { await aplicarActualizacion(); },
   async backupAhora() { await backupAutomatico('Copia manual'); toast('Copia creada'); render(); },
@@ -1362,20 +1337,6 @@ function montar(h) {
     if (k === 'incluir') { const n = E.importacion.filas.filter(x => x.incluir).length; $('[data-accion=guardarImport]').textContent = `Importar ${n} registro${n === 1 ? '' : 's'}`; }
   };
 
-  const fd = $('#fdisp');
-  if (fd) fd.onsubmit = async e => {
-    e.preventDefault();
-    const lista = await cfgGet('dispositivos', []);
-    const raw = normCod($('#dcod').value);
-    if (raw.length !== 8) return avisar('Revisar', 'El código del dispositivo tiene 8 letras o números (ej.: AB12-CD34).');
-    const cod = raw.slice(0, 4) + '-' + raw.slice(4);
-    if (lista.some(d => d.codigo === cod)) return avisar('Ya autorizado', 'Ese dispositivo ya está en la lista.');
-    if (lista.length >= MAX_DISP) return avisar('Límite alcanzado', 'Ya hay 4 dispositivos autorizados.');
-    const clave = await claveDe(cod);
-    lista.push({ codigo: cod, nombre: $('#dnom').value.trim(), fecha: ahora(), clave });
-    await cfgSet('dispositivos', lista); await registrar('Dispositivo autorizado', `${$('#dnom').value.trim()} · ${cod}`, 'acceso');
-    await avisar('Clave generada', `Clave de activación para ${cod}:\n\n${clave}\n\nCopiala y enviásela a esa persona.`); render();
-  };
   const zi = $('#zipinput');
   if (zi) zi.onchange = async () => {
     const f = zi.files[0]; zi.value = ''; if (!f) return;
@@ -1414,6 +1375,6 @@ function montar(h) {
   }
   ajustarBarraEstado();
   render();
-  window.__vm = { E, leerPDF, clasificar, xlsx, pdfTabla, pdfCamaras, armarBackup, restaurar, claveDe, generarZip };
+  window.__vm = { E, leerPDF, clasificar, xlsx, pdfTabla, pdfCamaras, armarBackup, restaurar, generarZip };
 })();
 }

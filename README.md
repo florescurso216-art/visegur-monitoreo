@@ -10,7 +10,7 @@ Funciona **sin internet** en celular y tablet Android.
 - **Importar PDF** de teléfonos con vista previa, detección de duplicados y revisión manual.
 - **Descargas** en Excel y PDF (sin claves) y **copias de seguridad** para pasar los datos entre celular y tablet.
 
-- **Activación por dispositivo**: cada equipo muestra un código; el supervisor genera su clave (hasta 4 dispositivos).
+- **Activación**: una sola clave para todos los celulares, la misma que abre las contraseñas de los monitores.
 - **Actualizaciones compartidas en ZIP**: cualquier usuario genera un ZIP (datos + fotos) y los demás lo importan. Se verifica la integridad, se muestra un resumen y nunca se borran registros; antes de importar se guarda una copia.
 
 No se conecta a las cámaras ni muestra video.
