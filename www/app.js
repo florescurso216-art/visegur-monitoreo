@@ -2,7 +2,7 @@
    App offline: teléfonos internos, inventario de cámaras, claves de monitores. */
 {
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const APP_NOMBRE = 'VISEGUR MOBILE';
 const ZIP_APP = 'VISEGUR-MOBILE';
 const DB_NAME = 'visegur-monitoreo';
@@ -271,6 +271,8 @@ const I = {
   llave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg>',
   admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   casa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>',
+  inicio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>',
+  mas: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   modo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   sol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
 };
@@ -308,8 +310,14 @@ function ajustarBarraEstado() {
 /* ---------- navegación ---------- */
 const ir = h => { if (location.hash === '#' + h) render(); else location.hash = h; };
 const pie = () => `<footer class="pie">VISEGUR S.A.<br>Supervisor: Flores Saúl</footer>`;
+function barra() {
+  const h = location.hash.slice(1);
+  const act = !h ? 'inicio' : /^(telefonos|tel-)/.test(h) ? 'telefonos' : /^(camaras|camara-|cam-)/.test(h) ? 'camaras' : h.startsWith('claves') ? 'claves' : 'admin';
+  const it = [['inicio', '', I.inicio, 'Inicio'], ['telefonos', 'telefonos', I.tel, 'Teléfonos'], ['camaras', 'camaras', I.cam, 'Cámaras'], ['claves', 'claves', I.llave, 'Claves'], ['admin', 'admin', I.mas, 'Más']];
+  return `<nav class="barra" aria-label="Navegación principal">${it.map(([k, r, ic, t]) => `<button data-ir="${r}" class="${k === act ? 'on' : ''}" ${k === act ? 'aria-current="page"' : ''}>${ic}<span>${t}</span></button>`).join('')}</nav>`;
+}
 function marco(titulo, cuerpo) {
-  return `<header class="top"><button class="ib" data-ir="" aria-label="Volver al menú principal">${I.casa}</button><h1>${esc(titulo)}</h1>${botonModo()}</header><main class="wrap">${cuerpo}${pie()}</main>`;
+  return `<header class="top"><button class="ib" data-ir="" aria-label="Volver al menú principal">${I.casa}</button><h1>${esc(titulo)}</h1>${botonModo()}</header><main class="wrap">${cuerpo}${pie()}</main>${barra()}`;
 }
 
 async function render() {
@@ -355,13 +363,14 @@ document.addEventListener('click', async e => {
 
 /* ---------- pantalla principal ---------- */
 function vInicio() {
-  return `<header class="top" style="background:transparent;border:0;position:static"><span style="flex:1"></span>${botonModo()}</header>
-  <main class="wrap" style="padding-top:0">
-    <section class="brand">
-      <div class="logo">${logoHTML()}</div>
+  return `<section class="hero" style="position:relative">
+      <div><div class="fila" style="justify-content:space-between;flex-wrap:nowrap"><h1>Monitoreo</h1></div>
       <h2 class="marca"><span class="vis">VIS</span><span class="egur">EGUR</span> <span class="sa">MOBILE</span></h2>
-      <div class="sub">MONITOREO · HOSPITAL DE NIÑOS</div>
+      <div class="lema">Nuestra prevención anticipa el riesgo</div></div>
+      <div style="display:grid;gap:12px;justify-items:end">${botonModo()}<div class="escudo">${logoHTML()}</div></div>
     </section>
+  <main class="wrap">
+    <p class="meta" style="margin:4px 0 0">Hospital de Niños · ${esc(E.act?.nombre || '')}</p>
     <nav class="menu">
       <button class="big" data-ir="telefonos"><i>${I.tel}</i><span>BUSCAR TELÉFONO<small>${E.tel.length} números cargados</small></span></button>
       <button class="big" data-ir="camaras"><i>${I.cam}</i><span>BUSCAR CÁMARA<small>${E.cam.length} cámaras registradas</small></span></button>
@@ -369,7 +378,7 @@ function vInicio() {
       <button class="big gris" data-ir="admin"><i>${I.admin}</i><span>ADMINISTRACIÓN<small>Cargar, importar, descargar, copias</small></span></button>
     </nav>
     ${pie()}<p class="meta" style="text-align:center">${APP_NOMBRE} v${APP_VERSION} · Funciona sin internet</p>
-  </main>`;
+  </main>${barra()}`;
 }
 
 /* ---------- teléfonos ---------- */
@@ -434,12 +443,14 @@ function vTelEditar(id) {
 
 /* ---------- cámaras ---------- */
 const monDe = c => E.mon.find(m => m.id === c.monitorId);
+const idCam = n => String(n ?? '').toUpperCase().replace(/\s+/g, '');
+const ordenId = (a, b) => String(a.numero).localeCompare(String(b.numero), 'es', { numeric: true, sensitivity: 'base' });
 const nomCam = c => `${monDe(c)?.marca || 'Sin monitor'} – Cámara ${c.numero}`;
 const camHay = c => { const m = monDe(c) || {}; return norm([m.marca, m.identificacion, m.equipo, c.modelo, c.sector, c.ubicacion, c.conecta, c.referencias, c.descripcion, c.observaciones].join(' ')); };
 function buscarCam(q) {
   const toks = norm(q).split(' ').filter(k => k && !/^(camara|cam|cam\.|nro|n°|no|numero)$/.test(k));
-  return E.cam.filter(c => toks.every(k => /^\d+$/.test(k) ? String(c.numero) === k || camHay(c).split(/\W+/).includes(k) : camHay(c).includes(k)))
-    .sort((a, b) => (monDe(a)?.orden || 9) - (monDe(b)?.orden || 9) || a.numero - b.numero);
+  return E.cam.filter(c => toks.every(k => /^[a-z]{0,3}-?\d+[a-z]?$/i.test(k) ? idCam(c.numero) === idCam(k).replace('-', '') || idCam(c.numero).replace('-', '') === idCam(k).replace('-', '') || camHay(c).split(/[^a-z0-9]+/).includes(k) : camHay(c).includes(k) || norm(c.numero).includes(k)))
+    .sort((a, b) => (monDe(a)?.orden || 9) - (monDe(b)?.orden || 9) || ordenId(a, b));
 }
 const chipEstado = e => e ? `<span class="chip ${e === 'Funciona' ? 'ok' : e === 'Sin verificar' ? '' : 'err'}">${esc(e)}</span>` : '';
 function tarjetaCam(c) {
@@ -462,7 +473,7 @@ function listaCam(q) {
 }
 function vCamaras() {
   return marco('Buscar cámara', `
-  <div class="search"><input id="qcam" type="search" placeholder="N.º, dirección, sector o descripción" autocomplete="off" value="${esc(E.qcam || '')}"></div>
+  <div class="search"><input id="qcam" type="search" placeholder="N.º (8, D7), dirección, sector…" autocomplete="off" value="${esc(E.qcam || '')}"></div>
   <div class="fila" style="margin-bottom:8px">${E.mon.map(m => `<button class="btn sec chico" data-accion="filtroMon" data-id="${esc(m.marca)}">${esc(m.marca)}</button>`).join('')}<button class="btn chico" data-ir="cam-editar-nuevo">+ Agregar cámara</button></div>
   <div id="rescam">${listaCam(E.qcam || '')}</div>
   <p class="nota">Inventario de referencia: las fotos muestran el lugar físico. No hay conexión con las cámaras ni transmisión de video.</p>`);
@@ -494,7 +505,7 @@ function vCamEditar(id) {
       <button type="button" class="btn sec chico" id="quitarfoto">Quitar foto</button>
     </div>
     <label for="c-monitor">Monitor</label><select id="c-monitor" name="monitorId">${E.mon.map(m => `<option value="${esc(m.id)}" ${m.id === c.monitorId ? 'selected' : ''}>${esc(m.identificacion)} (${esc(m.equipo)})</option>`).join('')}</select>
-    <label for="c-numero">Número de cámara</label><input id="c-numero" name="numero" type="number" min="0" inputmode="numeric" required value="${esc(c.numero)}">
+    <label for="c-numero">Número o identificación de la cámara</label><input id="c-numero" name="numero" required maxlength="12" autocapitalize="characters" placeholder="Ej.: 8 o D7" value="${esc(c.numero)}">
     ${campo('sector', 'Sector donde está ubicada', c.sector)}
     ${campo('ubicacion', 'Ubicación física exacta', c.ubicacion)}
     ${campo('modelo', 'Modelo de cámara (si se conoce)', c.modelo)}
@@ -822,8 +833,8 @@ function xlsx(hoja, enc1, filas) {
   ]);
 }
 const telOrden = () => [...E.tel].sort((a, b) => a.hospital.localeCompare(b.hospital) || PLANTAS.indexOf(a.planta) - PLANTAS.indexOf(b.planta) || +digits(a.numero) - +digits(b.numero));
-const camOrden = arr => [...arr].sort((a, b) => (monDe(a)?.orden || 9) - (monDe(b)?.orden || 9) || a.numero - b.numero);
-const filaCamXls = c => { const m = monDe(c) || {}; return [m.marca || '', m.identificacion || '', m.equipo || '', +c.numero, c.sector, c.ubicacion, c.modelo, c.estado, c.descripcion, c.conecta, c.referencias, c.observaciones, c.foto ? 'Sí' : 'No']; };
+const camOrden = arr => [...arr].sort((a, b) => (monDe(a)?.orden || 9) - (monDe(b)?.orden || 9) || ordenId(a, b));
+const filaCamXls = c => { const m = monDe(c) || {}; return [m.marca || '', m.identificacion || '', m.equipo || '', /^\d+$/.test(String(c.numero)) ? +c.numero : String(c.numero), c.sector, c.ubicacion, c.modelo, c.estado, c.descripcion, c.conecta, c.referencias, c.observaciones, c.foto ? 'Sí' : 'No']; };
 const ENC_CAM = ['Marca monitor', 'Monitor', 'Equipo', 'N° cámara', 'Sector', 'Ubicación exacta', 'Modelo', 'Estado', 'Descripción', 'Sectores que conecta', 'Referencias', 'Observaciones', 'Foto'];
 
 /* PDF con pdf-lib */
@@ -973,7 +984,7 @@ function analizarActualizacion({ manifest, datos }, archivo) {
   const monMap = new Map(mons.map(x => [x.entrante.id, x.local?.id || 'nuevo:' + x.entrante.id]));
   const cams = datos.camaras.map(c => {
     const monId = monMap.get(c.monitorId) || c.monitorId;
-    const local = E.cam.find(x => x.id === c.id) || E.cam.find(x => x.monitorId === monId && +x.numero === +c.numero);
+    const local = E.cam.find(x => x.id === c.id) || E.cam.find(x => x.monitorId === monId && idCam(x.numero) === idCam(c.numero));
     const cambios = local ? difiere(local, c, CAMPOS_CAM) : [];
     const estado = !local ? 'nueva' : cambios.length ? 'modificada' : 'igual';
     const masNueva = !local || (c.modificado || '') >= (local.modificado || '');
@@ -1152,7 +1163,7 @@ const ACC = {
   async recuperar(id) {
     const p = await dbGet('papelera', id); if (!p) return;
     const store = p.tipo === 'telefono' ? 'telefonos' : p.tipo === 'camara' ? 'camaras' : 'monitores';
-    if (p.tipo === 'camara' && E.cam.some(c => c.monitorId === p.datos.monitorId && String(c.numero) === String(p.datos.numero))) return avisar('No se puede recuperar', 'Ya existe otra cámara con ese número en el mismo monitor. Cambiá el número de la existente primero.');
+    if (p.tipo === 'camara' && E.cam.some(c => c.monitorId === p.datos.monitorId && idCam(c.numero) === idCam(p.datos.numero))) return avisar('No se puede recuperar', 'Ya existe otra cámara con ese número en el mismo monitor. Cambiá el número de la existente primero.');
     await dbPut(store, p.datos); await dbDel('papelera', id); await registrar('Recuperado de la papelera', p.tipo); await cargar(); toast('Recuperado'); render();
   },
   async borrarDef(id) { if (!await confirmar('Borrar definitivamente', 'Este registro no se podrá recuperar.', 'Borrar', true)) return; await dbDel('papelera', id); render(); },
@@ -1240,8 +1251,8 @@ function montar(h) {
       e.preventDefault();
       const id = fc.dataset.id, fd = Object.fromEntries(new FormData(fc));
       const previo = E.cam.find(c => c.id === id);
-      const c = { ...(previo || { id: uid('c'), creado: ahora() }), monitorId: fd.monitorId, numero: +fd.numero, sector: fd.sector.trim(), ubicacion: fd.ubicacion.trim(), modelo: fd.modelo.trim(), estado: fd.estado, descripcion: fd.descripcion.trim(), conecta: fd.conecta.trim(), referencias: fd.referencias.trim(), observaciones: fd.observaciones.trim(), foto: E.fotoTemp, modificado: ahora() };
-      const dup = E.cam.find(x => x.id !== c.id && x.monitorId === c.monitorId && +x.numero === c.numero);
+      const c = { ...(previo || { id: uid('c'), creado: ahora() }), monitorId: fd.monitorId, numero: idCam(fd.numero), sector: fd.sector.trim(), ubicacion: fd.ubicacion.trim(), modelo: fd.modelo.trim(), estado: fd.estado, descripcion: fd.descripcion.trim(), conecta: fd.conecta.trim(), referencias: fd.referencias.trim(), observaciones: fd.observaciones.trim(), foto: E.fotoTemp, modificado: ahora() };
+      const dup = E.cam.find(x => x.id !== c.id && x.monitorId === c.monitorId && idCam(x.numero) === idCam(c.numero));
       if (dup) return avisar('Cámara repetida', `Ya existe la cámara ${c.numero} en el monitor ${monDe(c)?.marca}. Cada monitor tiene su propia numeración: revisá el número o el monitor.`);
       try { await dbPut('camaras', c); } catch (err) { return avisar('No se pudo guardar', 'Puede faltar espacio en el dispositivo. ' + err.message); }
       await registrar(previo ? 'Cámara modificada' : 'Cámara registrada', nomCam(c) + (previo && previo.foto !== c.foto ? ' (foto actualizada)' : ''));
