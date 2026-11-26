@@ -1,0 +1,44 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Instalar dependencias
+        run: npm install
+      - name: Generar proyecto Android
+        run: |
+          npx cap add android
+          node scripts/preparar-android.js
+          npx cap sync android
+      - name: Compilar APK firmado
+        run: cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - name: Renombrar APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk VISEGUR-Monitoreo-v1.0.${{ github.run_number }}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VISEGUR-Monitoreo-APK
+          path: VISEGUR-Monitoreo-*.apk
+      - name: Publicar versión para descargar
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: VISEGUR Monitoreo v1.0.${{ github.run_number }}
+          body: APK para celular y tablet Android. Se instala encima de la versión anterior sin borrar los datos.
+          files: VISEGUR-Monitoreo-*.apk

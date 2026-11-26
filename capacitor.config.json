@@ -1,0 +1,7 @@
+{
+  "appId": "com.visegur.monitoreo",
+  "appName": "VISEGUR Monitoreo",
+  "webDir": "www",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" }
+}
