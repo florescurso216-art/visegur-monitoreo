@@ -2,7 +2,12 @@
    App offline: teléfonos internos, inventario de cámaras, claves de monitores. */
 {
 'use strict';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
+const APP_NOMBRE = 'VISEGUR MOBILE';
+const MAX_DISP = 4;
+const ACT_HASH = '06d1065c332a5373e379ef5c6e3f8bbc1be8864250aa918d58ab0a12e797e95c';
+const ACT_SECRET = 'cb3355908565de312a1a37898fcee31cb579b28a66a43506';
+const ZIP_APP = 'VISEGUR-MOBILE';
 const DB_NAME = 'visegur-monitoreo';
 const DB_VERSION = 1;
 const STORES = ['telefonos', 'camaras', 'monitores', 'config', 'papelera', 'log', 'backups'];
@@ -163,6 +168,84 @@ function cerrarSesion(msg) {
 }
 ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, tocarSesion, { passive: true }));
 
+/* ---------- activación por dispositivo ---------- */
+const B32 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const toB32 = bytes => [...bytes].map(b => B32[b % 32]).join('');
+const normCod = c => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const sha256hex = async data => [...new Uint8Array(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? enc.encode(data) : data))].map(b => b.toString(16).padStart(2, '0')).join('');
+async function claveDe(codigo) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(ACT_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode('VM1:' + normCod(codigo))));
+  return toB32(sig.slice(0, 12)).match(/.{4}/g).join('-');
+}
+async function codigoDispositivo() {
+  let c = await cfgGet('dispositivo');
+  if (!c) { const r = toB32(crypto.getRandomValues(new Uint8Array(8))); c = r.slice(0, 4) + '-' + r.slice(4); await cfgSet('dispositivo', c); }
+  return c;
+}
+async function verificarActivacion() {
+  const a = await cfgGet('activacion'); if (!a) return null;
+  const cod = await codigoDispositivo(); if (a.codigo !== cod) return null;
+  if (a.tipo === 'supervisor') return (await sha256hex(normCod(a.clave))) === ACT_HASH ? a : null;
+  return normCod(await claveDe(cod)) === normCod(a.clave) ? a : null;
+}
+async function vActivacion() {
+  const cod = await codigoDispositivo();
+  let bloq = 0; try { bloq = +localStorage.getItem('actBloqueo') || 0; } catch { }
+  return `<header class="top"><span style="flex:1"></span>${botonModo()}</header><main class="wrap" style="max-width:520px">
+  <section class="brand"><div class="logo">${logoHTML()}</div><h2 class="marca"><span class="vis">VIS</span><span class="egur">EGUR</span> <span class="sa">MOBILE</span></h2><div class="sub">ACTIVACIÓN DEL DISPOSITIVO</div></section>
+  <section class="card" style="text-align:center"><div class="meta">Código de este dispositivo</div><div class="n" style="font-size:clamp(30px,9vw,40px)">${esc(cod)}</div>
+    <p class="nota">Enviale este código al supervisor para que te genere la clave de activación.</p>
+    <button class="btn sec chico" data-accion="copiar" data-valor="${esc(cod)}">Copiar código</button></section>
+  <form id="factivar" class="card">
+    ${bloq > Date.now() ? `<div class="aviso">Demasiados intentos incorrectos. Probá de nuevo a las ${esc(new Date(bloq).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }))}.</div>` : ''}
+    <label for="actclave">Clave de activación</label><input id="actclave" autocomplete="off" autocapitalize="characters" required placeholder="XXXX-XXXX-XXXX">
+    <label for="actnombre">Nombre de este dispositivo</label><input id="actnombre" required placeholder="Ej.: Celular de Juan">
+    <div class="fila" style="margin-top:14px"><button class="btn" ${bloq > Date.now() ? 'disabled' : ''}>Activar</button></div>
+    <p class="nota">La activación no borra ni modifica los datos guardados en el dispositivo.</p>
+  </form>${pie()}</main>`;
+}
+function montarActivacion() {
+  const f = $('#factivar'); if (!f) return;
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const clave = $('#actclave').value.trim(), nombre = $('#actnombre').value.trim(), cod = await codigoDispositivo();
+    let tipo = null;
+    if ((await sha256hex(normCod(clave))) === ACT_HASH) tipo = 'supervisor';
+    else if (normCod(clave) === normCod(await claveDe(cod))) tipo = 'usuario';
+    if (!tipo) {
+      let n = 0; try { n = (+localStorage.getItem('actIntentos') || 0) + 1; localStorage.setItem('actIntentos', n); if (n >= MAX_INTENTOS) { localStorage.setItem('actBloqueo', Date.now() + BLOQUEO_MS); localStorage.setItem('actIntentos', 0); } } catch { }
+      await registrar('Activación rechazada', 'Clave incorrecta', 'acceso');
+      await avisar('Clave incorrecta', 'La clave no corresponde a este dispositivo. Verificá que el supervisor la haya generado con el código ' + cod + '.');
+      return render();
+    }
+    try { localStorage.removeItem('actIntentos'); localStorage.removeItem('actBloqueo'); } catch { }
+    const act = { codigo: cod, clave, tipo, nombre: nombre || 'Dispositivo', fecha: ahora() };
+    await cfgSet('activacion', act);
+    if (tipo === 'supervisor') {
+      const lista = await cfgGet('dispositivos', []);
+      if (!lista.some(d => d.codigo === cod)) { lista.unshift({ codigo: cod, nombre: act.nombre + ' (supervisor)', fecha: ahora(), clave: '—' }); await cfgSet('dispositivos', lista); }
+    }
+    await registrar('Dispositivo activado', `${act.nombre} · ${cod} · ${tipo}`, 'acceso');
+    E.act = act; toast('Aplicación activada'); location.hash = ''; render();
+  };
+}
+async function vDispositivos() {
+  const a = E.act, lista = await cfgGet('dispositivos', []);
+  const sup = a.tipo === 'supervisor';
+  return marco('Activación y dispositivos', `
+  <section class="card"><h3>Estado de este dispositivo</h3>
+    <ul class="det"><li><b>Estado:</b> <span class="chip ok">Activado y verificado</span></li><li><b>Nombre:</b> ${esc(a.nombre)}</li><li><b>Código:</b> ${esc(a.codigo)}</li><li><b>Tipo:</b> ${sup ? 'Supervisor (puede autorizar dispositivos)' : 'Usuario autorizado'}</li><li><b>Activado:</b> ${esc(fFecha(a.fecha))}</li></ul></section>
+  ${sup ? `<section class="card"><h3>Dispositivos autorizados (${lista.length} de ${MAX_DISP})</h3>
+    ${lista.map(d => `<div class="res" style="margin:8px 0;padding:12px"><div class="meta">${esc(d.nombre)}</div><div class="n" style="font-size:26px">${esc(d.codigo)}</div><ul class="det"><li><b>Clave:</b> <span class="clave">${esc(d.clave)}</span></li><li><b>Autorizado:</b> ${esc(fFecha(d.fecha))}</li></ul>
+      <div class="acc">${d.clave !== '—' ? `<button class="btn sec chico" data-accion="copiar" data-valor="${esc(d.clave)}">Copiar clave</button><button class="btn peligro chico" data-accion="quitarDisp" data-id="${esc(d.codigo)}">Quitar</button>` : '<span class="meta">Este dispositivo</span>'}</div></div>`).join('')}
+    ${lista.length < MAX_DISP ? `<form id="fdisp"><h3 style="margin-top:14px">Autorizar otro dispositivo</h3>
+      <label for="dnom">Nombre (persona o equipo)</label><input id="dnom" required placeholder="Ej.: Tablet de monitoreo">
+      <label for="dcod">Código que muestra ese dispositivo</label><input id="dcod" required autocapitalize="characters" placeholder="XXXX-XXXX">
+      <div class="fila" style="margin-top:12px"><button class="btn">Generar clave de activación</button></div></form>` : '<div class="aviso">Ya hay 4 dispositivos autorizados. Para agregar otro, quitá uno de la lista.</div>'}
+    <p class="nota">Cada clave sirve solo para el dispositivo cuyo código cargaste. Quitar un dispositivo de la lista libera el lugar, pero no lo desactiva a distancia: si se pierde un equipo, conviene cambiar la contraseña maestra de las claves.</p></section>` : ''}`);
+}
+
 /* ---------- interfaz: modales y avisos ---------- */
 function toast(msg, ms = 2600) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t);
@@ -218,7 +301,8 @@ const logoHTML = () => `<img src="${esc(E.logo || 'logo.png')}" alt="Logo VISEGU
 function aplicarModo() {
   let m = 'oscuro'; try { m = localStorage.getItem('modo') || 'oscuro'; } catch { }
   document.documentElement.dataset.modo = m;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', m === 'claro' ? '#f2f4f7' : '#0b0d10');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', m === 'claro' ? '#f2f4f7' : '#05070a');
+  try { const sb = window.Capacitor?.Plugins?.StatusBar; if (sb && window.Capacitor.isNativePlatform()) { sb.setBackgroundColor({ color: m === 'claro' ? '#f2f4f7' : '#05070a' }); sb.setStyle({ style: m === 'claro' ? 'LIGHT' : 'DARK' }); } } catch { }
 }
 function cambiarModo() {
   const m = document.documentElement.dataset.modo === 'claro' ? 'oscuro' : 'claro';
@@ -228,19 +312,37 @@ function cambiarModo() {
 }
 const botonModo = () => `<button class="ib" data-accion="modo" aria-label="Cambiar modo claro/oscuro">${document.documentElement.dataset.modo === 'claro' ? I.modo : I.sol}</button>`;
 
+/* ---------- barra de estado (botón atrás debajo de la hora) ---------- */
+function ajustarBarraEstado() {
+  const cap = window.Capacitor;
+  if (!cap?.isNativePlatform?.()) return;
+  try { cap.Plugins.StatusBar?.setOverlaysWebView({ overlay: false }); } catch { }
+  const medir = () => {
+    const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top);visibility:hidden';
+    document.body.append(probe); const env = probe.getBoundingClientRect().height; probe.remove();
+    const cubre = Math.abs(window.innerHeight - screen.height) < 8 || window.innerHeight > screen.height - 8;
+    document.documentElement.style.setProperty('--sat', env > 0 ? env + 'px' : cubre ? '30px' : '0px');
+  };
+  medir(); addEventListener('resize', medir);
+}
+
 /* ---------- navegación ---------- */
 const ir = h => { if (location.hash === '#' + h) render(); else location.hash = h; };
+const pie = () => `<footer class="pie">VISEGUR S.A.<br>Supervisor: Flores Saúl</footer>`;
 function marco(titulo, cuerpo) {
-  return `<header class="top"><button class="ib" data-ir="" aria-label="Volver al menú principal">${I.casa}</button><h1>${esc(titulo)}</h1>${botonModo()}</header><main class="wrap">${cuerpo}</main>`;
+  return `<header class="top"><button class="ib" data-ir="" aria-label="Volver al menú principal">${I.casa}</button><h1>${esc(titulo)}</h1>${botonModo()}</header><main class="wrap">${cuerpo}${pie()}</main>`;
 }
 
 async function render() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (!h.startsWith('claves') && E.clave) cerrarSesion();
   const app = $('#app');
+  if (!E.act) { app.innerHTML = await vActivacion(); montarActivacion(); return; }
   let html = '';
   try {
     if (!h) html = vInicio();
+    else if (h === 'dispositivos') html = await vDispositivos();
+    else if (h === 'actualizacion') html = vActualizacion();
     else if (h === 'telefonos' || h === 'telefonos-pendientes') html = vTelefonos(h.endsWith('pendientes'));
     else if (h === 'camaras') html = vCamaras();
     else if (h.startsWith('camara-')) html = vFicha(h.slice(7));
@@ -278,17 +380,16 @@ function vInicio() {
   <main class="wrap" style="padding-top:0">
     <section class="brand">
       <div class="logo">${logoHTML()}</div>
-      <h2 class="marca"><span class="vis">VIS</span><span class="egur">EGUR</span> <span class="sa">S.A.</span></h2>
+      <h2 class="marca"><span class="vis">VIS</span><span class="egur">EGUR</span> <span class="sa">MOBILE</span></h2>
       <div class="sub">MONITOREO · HOSPITAL DE NIÑOS</div>
-      <div class="sup">SUPERVISOR: FLORES SAÚL</div>
     </section>
     <nav class="menu">
-      <button class="big" data-ir="telefonos">${I.tel}<span>BUSCAR TELÉFONO<small>${E.tel.length} números cargados</small></span></button>
-      <button class="big" data-ir="camaras">${I.cam}<span>BUSCAR CÁMARA<small>${E.cam.length} cámaras registradas</small></span></button>
-      <button class="big" data-ir="claves">${I.llave}<span>CLAVES DE MONITORES<small>Protegido con contraseña maestra</small></span></button>
-      <button class="big gris" data-ir="admin">${I.admin}<span>ADMINISTRACIÓN<small>Cargar, importar, descargar, copias</small></span></button>
+      <button class="big" data-ir="telefonos"><i>${I.tel}</i><span>BUSCAR TELÉFONO<small>${E.tel.length} números cargados</small></span></button>
+      <button class="big" data-ir="camaras"><i>${I.cam}</i><span>BUSCAR CÁMARA<small>${E.cam.length} cámaras registradas</small></span></button>
+      <button class="big" data-ir="claves"><i>${I.llave}</i><span>CLAVES DE MONITORES<small>Protegido con contraseña maestra</small></span></button>
+      <button class="big gris" data-ir="admin"><i>${I.admin}</i><span>ADMINISTRACIÓN<small>Cargar, importar, descargar, copias</small></span></button>
     </nav>
-    <p class="pie">VISEGUR S.A. – MONITOREO · v${APP_VERSION} · Funciona sin internet</p>
+    ${pie()}<p class="meta" style="text-align:center">${APP_NOMBRE} v${APP_VERSION} · Funciona sin internet</p>
   </main>`;
 }
 
@@ -302,25 +403,27 @@ function buscarTel(q, soloPend) {
     return toks.every(k => /^\d+$/.test(k) ? d.includes(k) || hay.includes(k) : hay.includes(k));
   });
 }
-function filaTel(t, enGrupo) {
-  const llamar = t.tipo === 'externo' ? `<a class="btn chico" href="tel:${esc(digits(t.numero).replace(/^/, '+'))}">Llamar</a>` : '';
-  return `<div class="tel"${t.tipo === 'externo' ? ' style="flex-wrap:wrap"' : ''}><div class="num${t.tipo === 'externo' ? ' ext' : ''}">${esc(t.numero)}</div><div class="info">${enGrupo ? '' : `<div>${esc(t.sector)}</div>`}
-  <div class="meta">${t.tipo === 'externo' ? '<span class="chip ok">Externo</span>' : ''}${esc(t.hospital)} · ${esc(t.planta)}${t.descripcion ? ' · ' + esc(t.descripcion) : ''}</div>
-  ${t.observaciones ? `<div class="meta">Obs.: ${esc(t.observaciones)}</div>` : ''}
-  ${t.pendiente ? `<div class="meta"><span class="chip warn">Pendiente de revisión</span>${esc(t.motivo || '')}</div>` : ''}</div>
-  <div class="fila" style="flex-direction:column;align-items:stretch">${llamar}<button class="btn sec chico" data-accion="copiar" data-valor="${esc(t.numero)}">Copiar</button><button class="btn sec chico" data-ir="tel-editar-${esc(t.id)}">Editar</button></div></div>`;
+function filaTel(t) {
+  const det = [['Sector', t.sector], ['Hospital', t.hospital], ['Planta', t.planta], ['Descripción', t.descripcion], ['Observaciones', t.observaciones]].filter(([, v]) => v);
+  return `<article class="res">
+    <div class="cap">${t.tipo === 'externo' ? 'NÚMERO EXTERNO' : 'INTERNO'}</div>
+    <div class="n${t.tipo === 'externo' ? ' ext' : ''}">${esc(t.numero)}</div>
+    <ul class="det">${det.map(([k, v]) => `<li><b>${k}:</b> ${esc(v)}</li>`).join('')}
+    ${t.pendiente ? `<li><span class="chip warn">Pendiente de revisión</span> ${esc(t.motivo || '')}</li>` : ''}</ul>
+    <div class="acc">${t.tipo === 'externo' ? `<a class="btn chico" href="tel:+${esc(digits(t.numero))}">Llamar</a>` : ''}<button class="btn sec chico" data-accion="copiar" data-valor="${esc(t.numero)}">Copiar</button><button class="btn sec chico" data-ir="tel-editar-${esc(t.id)}">Editar</button></div>
+  </article>`;
 }
 function listaTel(q, soloPend) {
   const res = buscarTel(q, soloPend);
   if (!res.length) return `<div class="vacio">No se encontraron teléfonos para “${esc(q)}”.<br>Revisá la escritura o cargalo desde Administración.</div>`;
-  const grupos = new Map();
   const orden = (a, b) => (a.tipo === 'externo' ? -1 : 0) - (b.tipo === 'externo' ? -1 : 0) || a.hospital.localeCompare(b.hospital) || PLANTAS.indexOf(a.planta) - PLANTAS.indexOf(b.planta) || (+digits(a.numero) - +digits(b.numero));
+  let html = `<p class="nota" style="text-align:center">${res.length} resultado${res.length === 1 ? '' : 's'}</p>`, grupo = '';
   for (const t of [...res].sort(orden)) {
-    const k = q ? norm(t.sector) : t.hospital + ' · ' + (t.planta || 'Sin planta');
-    if (!grupos.has(k)) grupos.set(k, { titulo: q ? t.sector : k, items: [] });
-    grupos.get(k).items.push(t);
+    const g = t.hospital + ' · ' + (t.planta || 'Sin planta');
+    if (!q && g !== grupo) { html += `<h3 class="grupo-t">${esc(g)}</h3>`; grupo = g; }
+    html += filaTel(t);
   }
-  return `<p class="nota">${res.length} resultado${res.length === 1 ? '' : 's'}</p>` + [...grupos.values()].map(g => `<section class="card grupo"><h3>${esc(g.titulo)}${g.items.length > 1 && q ? ` <span class="chip">${g.items.length} números</span>` : ''}</h3>${g.items.map(t => filaTel(t, !!q)).join('')}</section>`).join('');
+  return `<div class="lista">${html}</div>`;
 }
 function vTelefonos(soloPend) {
   const pend = E.tel.filter(t => t.pendiente).length;
@@ -353,7 +456,7 @@ function vTelEditar(id) {
 /* ---------- cámaras ---------- */
 const monDe = c => E.mon.find(m => m.id === c.monitorId);
 const nomCam = c => `${monDe(c)?.marca || 'Sin monitor'} – Cámara ${c.numero}`;
-const camHay = c => { const m = monDe(c) || {}; return norm([m.marca, m.identificacion, m.equipo, c.modelo, c.sector, c.ubicacion, c.conecta, c.referencias].join(' ')); };
+const camHay = c => { const m = monDe(c) || {}; return norm([m.marca, m.identificacion, m.equipo, c.modelo, c.sector, c.ubicacion, c.conecta, c.referencias, c.descripcion, c.observaciones].join(' ')); };
 function buscarCam(q) {
   const toks = norm(q).split(' ').filter(k => k && !/^(camara|cam|cam\.|nro|n°|no|numero)$/.test(k));
   return E.cam.filter(c => toks.every(k => /^\d+$/.test(k) ? String(c.numero) === k || camHay(c).split(/\W+/).includes(k) : camHay(c).includes(k)))
@@ -361,19 +464,26 @@ function buscarCam(q) {
 }
 const chipEstado = e => e ? `<span class="chip ${e === 'Funciona' ? 'ok' : e === 'Sin verificar' ? '' : 'err'}">${esc(e)}</span>` : '';
 function tarjetaCam(c) {
-  return `<article class="cam" data-ir="camara-${esc(c.id)}" tabindex="0">
-  <div class="foto">${c.foto ? `<img src="${esc(c.foto)}" alt="Foto del sector" loading="lazy">` : 'Todavía no se cargó ninguna imagen'}</div>
-  <div class="cuerpo"><h3>${esc(nomCam(c))}</h3><div>${esc(c.sector)}</div><div class="meta">${esc(c.ubicacion)}</div><div style="margin-top:6px">${chipEstado(c.estado)}</div></div></article>`;
+  const m = monDe(c) || {};
+  const corto = t => t && t.length > 180 ? t.slice(0, 177) + '…' : t;
+  const det = [['Monitor', m.identificacion ? `${m.identificacion} (${m.equipo || ''})` : ''], ['Dirección / ubicación', c.ubicacion], ['Sector', c.sector], ['Descripción', corto(c.descripcion)], ['Conecta con', c.conecta], ['Observaciones', corto(c.observaciones)]].filter(([, v]) => v);
+  return `<article class="res">
+    <div class="cap">CÁMARA · ${esc(m.marca || 'Sin monitor')}</div>
+    <div class="n">N.º ${esc(c.numero)}</div>
+    <ul class="det">${det.map(([k, v]) => `<li><b>${k}:</b> ${esc(v)}</li>`).join('')}<li><b>Estado:</b> ${chipEstado(c.estado) || '—'}</li></ul>
+    ${c.foto ? `<div class="mini" data-accion="zoom" data-src="${esc(c.foto)}"><img src="${esc(c.foto)}" alt="Foto del lugar de la cámara" loading="lazy"></div>` : '<p class="meta">Sin foto cargada</p>'}
+    <div class="acc"><button class="btn chico" data-ir="camara-${esc(c.id)}">Ver todos los detalles</button><button class="btn sec chico" data-ir="cam-editar-${esc(c.id)}">Editar</button></div>
+  </article>`;
 }
 function listaCam(q) {
   const res = buscarCam(q);
   if (!E.cam.length) return `<div class="vacio">Todavía no hay cámaras registradas.<br><button class="btn" data-ir="cam-editar-nuevo" style="margin-top:12px">+ Registrar la primera cámara</button></div>`;
   if (!res.length) return `<div class="vacio">No se encontraron cámaras para “${esc(q)}”.</div>`;
-  return `<p class="nota">${res.length} cámara${res.length === 1 ? '' : 's'}</p><div class="grid2">${res.map(tarjetaCam).join('')}</div>`;
+  return `<p class="nota" style="text-align:center">${res.length} cámara${res.length === 1 ? '' : 's'}</p><div class="lista">${res.map(tarjetaCam).join('')}</div>`;
 }
 function vCamaras() {
   return marco('Buscar cámara', `
-  <div class="search"><input id="qcam" type="search" placeholder="Cámara 8, pasillo, Noblex, pediatría…" autocomplete="off" value="${esc(E.qcam || '')}"></div>
+  <div class="search"><input id="qcam" type="search" placeholder="N.º, dirección, sector o descripción" autocomplete="off" value="${esc(E.qcam || '')}"></div>
   <div class="fila" style="margin-bottom:8px">${E.mon.map(m => `<button class="btn sec chico" data-accion="filtroMon" data-id="${esc(m.marca)}">${esc(m.marca)}</button>`).join('')}<button class="btn chico" data-ir="cam-editar-nuevo">+ Agregar cámara</button></div>
   <div id="rescam">${listaCam(E.qcam || '')}</div>
   <p class="nota">Inventario de referencia: las fotos muestran el lugar físico. No hay conexión con las cámaras ni transmisión de video.</p>`);
@@ -411,7 +521,7 @@ function vCamEditar(id) {
     ${campo('modelo', 'Modelo de cámara (si se conoce)', c.modelo)}
     <label for="c-estado">Estado</label><select id="c-estado" name="estado">${ESTADOS.map(s => `<option ${s === c.estado ? 'selected' : ''}>${s}</option>`).join('')}</select>
     ${campo('descripcion', 'Descripción detallada', c.descripcion, true)}
-    ${campo('conecta', 'Sectores que conecta (separados por coma)', c.conecta)}
+    ${campo('conecta', 'Sectores o cámaras con los que se conecta (separados por coma)', c.conecta)}
     ${campo('referencias', 'Referencias de ubicación', c.referencias)}
     ${campo('observaciones', 'Observaciones adicionales', c.observaciones, true)}
     <div class="fila" style="margin-top:16px"><button class="btn">Guardar</button><button type="button" class="btn sec" data-accion="atras">Cancelar</button>${id !== 'nuevo' ? `<span style="flex:1"></span><button type="button" class="btn peligro" data-accion="borrarCam" data-id="${esc(id)}">Eliminar cámara</button>` : ''}</div>
@@ -523,7 +633,8 @@ function vAdmin() {
     ${b('claves', 'Administrar monitores', 'Claves, usuarios y equipos (protegido)')}
     ${b('camaras', 'Administrar fotografías', 'Editá cada cámara para cambiar su foto')}
     ${b('descargas', 'Descargar información', 'Excel y PDF')}
-    ${b('backup', 'Copias de seguridad', 'Guardar y restaurar todos los datos')}
+    ${b('backup', 'Copia de seguridad y actualizaciones', 'Generar o importar ZIP para compartir')}
+    ${b('dispositivos', 'Activación y dispositivos', E.act?.tipo === 'supervisor' ? 'Autorizar hasta 4 dispositivos' : 'Ver estado de activación')}
     ${b('papelera', 'Papelera', 'Recuperar registros eliminados')}
     ${b('historial', 'Historial de cambios', 'Qué se modificó y cuándo')}
   </div>
@@ -672,7 +783,7 @@ function vDescargas() {
     <label for="dmon">Por monitor</label><div class="fila"><select id="dmon" style="flex:1">${E.mon.map(m => `<option value="${esc(m.id)}">${esc(m.identificacion)}</option>`).join('')}</select><button class="btn sec" data-accion="pdfPorMon">PDF</button><button class="btn sec" data-accion="xlsPorMon">Excel</button></div>
     <label for="dsec">Por sector</label><div class="fila"><select id="dsec" style="flex:1">${sectores.length ? sectores.map(s => `<option>${esc(s)}</option>`).join('') : '<option value="">(sin cámaras)</option>'}</select><button class="btn sec" data-accion="pdfPorSec">PDF</button><button class="btn sec" data-accion="xlsPorSec">Excel</button></div>
     <p class="nota">Para la ficha de una sola cámara, abrila y tocá “Descargar ficha PDF”.</p></section>
-  <section class="card"><h3>Copia de seguridad completa</h3><p class="nota">Todos los teléfonos, cámaras con fotos y monitores. Las claves van cifradas.</p><button class="btn" data-accion="descargarBackup">Descargar copia (.json)</button></section>
+  <section class="card"><h3>Copia de seguridad completa (ZIP)</h3><p class="nota">Teléfonos, cámaras con sus fotos, monitores y observaciones. Es el mismo archivo que se usa para compartir actualizaciones.</p><button class="btn" data-accion="descargarBackup">Generar ZIP</button></section>
   <p class="nota">Las claves de los monitores nunca se incluyen en Excel ni en PDF.</p>`);
 }
 async function guardarArchivo(nombre, datos, tipo) {
@@ -700,19 +811,20 @@ async function guardarArchivo(nombre, datos, tipo) {
 /* XLSX mínimo (sin librerías): una hoja con encabezado, filtros y anchos */
 const crcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
-function zip(files) {
+function zip(files, mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
   const partes = [], central = []; let off = 0;
+  const ah = new Date(), dosT = (ah.getHours() << 11) | (ah.getMinutes() << 5) | (ah.getSeconds() >> 1), dosD = ((ah.getFullYear() - 1980) << 9) | ((ah.getMonth() + 1) << 5) | ah.getDate();
   for (const [nombre, texto] of files) {
-    const n = enc.encode(nombre), d = enc.encode(texto), c = crc32(d);
-    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, c, true); h.setUint32(18, d.length, true); h.setUint32(22, d.length, true); h.setUint16(26, n.length, true);
+    const n = enc.encode(nombre), d = typeof texto === 'string' ? enc.encode(texto) : texto, c = crc32(d);
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(10, dosT, true); h.setUint16(12, dosD, true); h.setUint32(14, c, true); h.setUint32(18, d.length, true); h.setUint32(22, d.length, true); h.setUint16(26, n.length, true);
     partes.push(new Uint8Array(h.buffer), n, d);
-    const ch = new DataView(new ArrayBuffer(46)); ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint32(16, c, true); ch.setUint32(20, d.length, true); ch.setUint32(24, d.length, true); ch.setUint16(28, n.length, true); ch.setUint32(42, off, true);
+    const ch = new DataView(new ArrayBuffer(46)); ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(12, dosT, true); ch.setUint16(14, dosD, true); ch.setUint32(16, c, true); ch.setUint32(20, d.length, true); ch.setUint32(24, d.length, true); ch.setUint16(28, n.length, true); ch.setUint32(42, off, true);
     central.push(new Uint8Array(ch.buffer), n);
     off += 30 + n.length + d.length;
   }
   const tam = central.reduce((a, b) => a + b.length, 0);
   const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, tam, true); e.setUint32(16, off, true);
-  return new Blob([...partes, ...central, new Uint8Array(e.buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  return new Blob([...partes, ...central, new Uint8Array(e.buffer)], { type: mime });
 }
 function xlsx(hoja, enc1, filas) {
   const x = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
@@ -744,15 +856,15 @@ async function nuevoPDF(titulo) {
   let logo = null;
   const lg = E.logo || E.logoDef;
   if (lg) { try { logo = lg.startsWith('data:image/png') ? await pdf.embedPng(lg) : await pdf.embedJpg(lg); } catch { } }
-  const W = 595, H = 842, M = 40, azul = rgb(0.23, 0.37, 0.54), gris = rgb(0.35, 0.38, 0.42);
+  const W = 595, H = 842, M = 40, azul = rgb(0.12, 0.23, 0.37), gris = rgb(0.35, 0.38, 0.42);
   const ctx = { pdf, f, fb, W, H, M, azul, gris, rgb, page: null, y: 0 };
   ctx.nueva = () => {
     const p = pdf.addPage([W, H]); ctx.page = p;
     p.drawRectangle({ x: 0, y: H - 64, width: W, height: 64, color: azul });
     let tx = M;
     if (logo) { const k = 44 / logo.height; p.drawImage(logo, { x: M, y: H - 54, width: logo.width * k, height: 44 }); tx = M + logo.width * k + 12; }
-    p.drawText('VISEGUR S.A. - MONITOREO', { x: tx, y: H - 30, size: 15, font: fb, color: rgb(1, 1, 1) });
-    p.drawText(winAnsi('Hospital de Niños · SUPERVISOR: FLORES SAÚL'), { x: tx, y: H - 48, size: 10, font: f, color: rgb(1, 1, 1) });
+    p.drawText('VISEGUR MOBILE', { x: tx, y: H - 30, size: 15, font: fb, color: rgb(1, 1, 1) });
+    p.drawText(winAnsi('VISEGUR S.A. · Hospital de Niños · Supervisor: Flores Saúl'), { x: tx, y: H - 48, size: 10, font: f, color: rgb(1, 1, 1) });
     p.drawText(winAnsi(titulo), { x: M, y: H - 92, size: 14, font: fb, color: rgb(0, 0, 0) });
     p.drawText(winAnsi('Generado: ' + new Date().toLocaleString('es-AR')), { x: M, y: H - 108, size: 9, font: f, color: gris });
     p.drawText(String(pdf.getPageCount()), { x: W - M, y: 20, size: 9, font: f, color: gris });
@@ -816,6 +928,151 @@ async function pdfCamaras(titulo, cams) {
   return c.pdf.save();
 }
 
+/* ---------- ZIP: copia de seguridad y actualizaciones compartidas ---------- */
+const dataUrlABytes = d => unb64(d.slice(d.indexOf(',') + 1));
+const bytesADataUrl = (b, tipo = 'image/jpeg') => `data:${tipo};base64,${b64(b)}`;
+async function generarZip() {
+  const camaras = await dbAll('camaras'), telefonos = await dbAll('telefonos'), monitores = await dbAll('monitores');
+  const archivos = [], fotos = {};
+  const cams = camaras.map(c => {
+    const { foto, ...resto } = c;
+    if (foto) { const ruta = `fotos/camara_${c.id}.jpg`; fotos[ruta] = dataUrlABytes(foto); return { ...resto, foto: ruta }; }
+    return { ...resto, foto: null };
+  });
+  const datos = {
+    telefonos, camaras: cams,
+    monitores: monitores.map(({ pass, ...m }) => m),
+    notas: await cfgGet('notas', [])
+  };
+  const datosTxt = JSON.stringify(datos, null, 1);
+  const manifest = { app: ZIP_APP, formato: 1, version: APP_VERSION, fecha: ahora(), origen: { nombre: E.act?.nombre || '', codigo: E.act?.codigo || '' }, sha256: await sha256hex(datosTxt), conteo: { camaras: cams.length, fotos: Object.keys(fotos).length, telefonos: telefonos.length, monitores: monitores.length }, fotos: Object.keys(fotos) };
+  archivos.push(['manifest.json', JSON.stringify(manifest, null, 1)], ['datos.json', datosTxt]);
+  for (const [r, b] of Object.entries(fotos)) archivos.push([r, b]);
+  archivos.push(['LEEME.txt', `Actualización de VISEGUR MOBILE generada el ${new Date().toLocaleString('es-AR')} por ${manifest.origen.nombre}.\r\nPara usarla: abrir VISEGUR MOBILE > Administración > Copia de seguridad > Importar actualización.\r\nNo modificar este archivo.`]);
+  return zip(archivos, 'application/zip');
+}
+async function leerZipActualizacion(file) {
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('El archivo no es un ZIP válido o está dañado.');
+  const n = dv.getUint16(eocd + 10, true); let p = dv.getUint32(eocd + 16, true);
+  const entradas = {};
+  for (let i = 0; i < n; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('El ZIP está dañado (directorio inválido).');
+    const metodo = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true), tam = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const nombre = dec.decode(buf.subarray(p + 46, p + 46 + nl));
+    entradas[nombre.replace(/^.*?(?=manifest\.json$|datos\.json$|fotos\/)/, '')] = { metodo, crc, tam, off };
+    p += 46 + nl + el + cl;
+  }
+  const leer = async nombre => {
+    const e = entradas[nombre]; if (!e) throw new Error(`Falta “${nombre}” dentro del ZIP: el archivo está incompleto.`);
+    const ini = e.off + 30 + dv.getUint16(e.off + 26, true) + dv.getUint16(e.off + 28, true), datos = buf.subarray(ini, ini + e.tam);
+    let out;
+    if (e.metodo === 0) out = datos;
+    else if (e.metodo === 8 && 'DecompressionStream' in window) out = new Uint8Array(await new Response(new Blob([datos]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    else throw new Error('El ZIP usa una compresión no compatible.');
+    if (crc32(out) !== e.crc) throw new Error(`“${nombre}” está dañado (control de integridad incorrecto).`);
+    return out;
+  };
+  let manifest, datosTxt, datos;
+  try { manifest = JSON.parse(dec.decode(await leer('manifest.json'))); } catch (e) { throw new Error(e.message.startsWith('Falta') || e.message.includes('dañado') ? e.message : 'El ZIP no corresponde a VISEGUR MOBILE.'); }
+  if (manifest.app !== ZIP_APP) throw new Error('El ZIP no corresponde a VISEGUR MOBILE.');
+  datosTxt = dec.decode(await leer('datos.json'));
+  if (await sha256hex(datosTxt) !== manifest.sha256) throw new Error('Los datos del ZIP fueron modificados o están incompletos.');
+  try { datos = JSON.parse(datosTxt); } catch { throw new Error('Los datos del ZIP están dañados.'); }
+  if (!Array.isArray(datos.camaras) || !Array.isArray(datos.telefonos) || !Array.isArray(datos.monitores)) throw new Error('El ZIP está incompleto.');
+  for (const c of datos.camaras) if (c.foto) c.foto = bytesADataUrl(await leer(c.foto));
+  return { manifest, datos };
+}
+const CAMPOS_CAM = ['numero', 'sector', 'ubicacion', 'modelo', 'estado', 'descripcion', 'conecta', 'referencias', 'observaciones', 'foto'];
+const CAMPOS_TEL = ['tipo', 'numero', 'sector', 'hospital', 'planta', 'descripcion', 'observaciones', 'pendiente', 'motivo'];
+const difiere = (a, b, campos) => campos.filter(k => String(a[k] ?? '') !== String(b[k] ?? ''));
+function analizarActualizacion({ manifest, datos }, archivo) {
+  const monLocal = m => E.mon.find(x => x.id === m.id) || E.mon.find(x => norm(x.marca) === norm(m.marca));
+  const mons = datos.monitores.map(m => ({ entrante: m, local: monLocal(m) }));
+  const monMap = new Map(mons.map(x => [x.entrante.id, x.local?.id || 'nuevo:' + x.entrante.id]));
+  const cams = datos.camaras.map(c => {
+    const monId = monMap.get(c.monitorId) || c.monitorId;
+    const local = E.cam.find(x => x.id === c.id) || E.cam.find(x => x.monitorId === monId && +x.numero === +c.numero);
+    const cambios = local ? difiere(local, c, CAMPOS_CAM) : [];
+    const estado = !local ? 'nueva' : cambios.length ? 'modificada' : 'igual';
+    const masNueva = !local || (c.modificado || '') >= (local.modificado || '');
+    return { entrante: c, monId, local, cambios, estado, aplicar: estado === 'nueva' || (estado === 'modificada' && masNueva), masNueva };
+  });
+  const usadosT = new Set();
+  const tels = datos.telefonos.map(t => {
+    let local = E.tel.find(x => x.id === t.id);
+    if (!local && digits(t.numero)) {
+      // mismo número: elegir el registro más parecido (un número puede figurar en dos sectores)
+      const cands = E.tel.filter(x => digits(x.numero) === digits(t.numero) && !usadosT.has(x.id));
+      const pts = x => (norm(x.sector) === norm(t.sector) ? 2 : 0) + (x.planta === t.planta ? 1 : 0) + (x.hospital === t.hospital ? 1 : 0);
+      local = cands.sort((a, b) => pts(b) - pts(a))[0];
+    }
+    if (local) usadosT.add(local.id);
+    const cambios = local ? difiere(local, t, CAMPOS_TEL) : [];
+    const estado = !local ? 'nueva' : cambios.length ? 'modificada' : 'igual';
+    const masNueva = !local || (t.modificado || '') >= (local.modificado || '');
+    return { entrante: t, local, cambios, estado, aplicar: estado === 'nueva' || (estado === 'modificada' && masNueva), masNueva };
+  });
+  return { archivo, manifest, mons, cams, tels, notas: datos.notas || [] };
+}
+const NOMBRE_CAMPO = { numero: 'número', sector: 'sector', ubicacion: 'ubicación', modelo: 'modelo', estado: 'estado', descripcion: 'descripción', conecta: 'conexiones', referencias: 'referencias', observaciones: 'observaciones', foto: 'foto', tipo: 'tipo', hospital: 'hospital', planta: 'planta', pendiente: 'revisión', motivo: 'motivo' };
+function vActualizacion() {
+  const u = E.actualizacion;
+  if (!u) { setTimeout(() => ir('backup'), 0); return ''; }
+  const cuenta = (arr, e) => arr.filter(x => x.estado === e).length;
+  const monNuevos = u.mons.filter(m => !m.local).length;
+  const nomMon = x => (E.mon.find(m => m.id === x.monId) || u.mons.find(m => 'nuevo:' + m.entrante.id === x.monId)?.entrante || {}).marca || '';
+  const filaMod = (x, i, tipo) => `<li><label style="display:flex;gap:10px;align-items:flex-start;color:var(--ink);margin:0"><input type="checkbox" data-t="${tipo}" data-i="${i}" ${x.aplicar ? 'checked' : ''} style="width:22px;height:22px;flex:none">
+    <span>${tipo === 'cam' ? `${esc(nomMon(x))} – Cámara ${esc(x.entrante.numero)}` : `${esc(x.entrante.numero)} – ${esc(x.entrante.sector)}`}<br><span class="meta">Cambia: ${x.cambios.map(k => NOMBRE_CAMPO[k] || k).join(', ')}${x.masNueva ? '' : ' · la versión de este dispositivo es más reciente'}</span></span></label></li>`;
+  const modC = u.cams.map((x, i) => [x, i]).filter(([x]) => x.estado === 'modificada'), modT = u.tels.map((x, i) => [x, i]).filter(([x]) => x.estado === 'modificada');
+  const nuevasC = u.cams.filter(x => x.estado === 'nueva');
+  return marco('Importar actualización', `
+  <section class="card"><h3>Archivo verificado ✔</h3><ul class="det">
+    <li><b>Archivo:</b> ${esc(u.archivo)}</li><li><b>Generado por:</b> ${esc(u.manifest.origen?.nombre || '—')} (${esc(u.manifest.origen?.codigo || '')})</li><li><b>Fecha:</b> ${esc(fFecha(u.manifest.fecha))}</li></ul></section>
+  <section class="card"><h3>Resumen</h3><ul class="det">
+    <li><b>Cámaras nuevas:</b> ${nuevasC.length} (con ${nuevasC.filter(x => x.entrante.foto).length} fotos)</li>
+    <li><b>Cámaras modificadas:</b> ${modC.length}</li><li><b>Cámaras sin cambios:</b> ${cuenta(u.cams, 'igual')}</li>
+    <li><b>Teléfonos nuevos:</b> ${cuenta(u.tels, 'nueva')}</li><li><b>Teléfonos modificados:</b> ${modT.length}</li><li><b>Teléfonos sin cambios:</b> ${cuenta(u.tels, 'igual')}</li>
+    ${monNuevos ? `<li><b>Monitores nuevos:</b> ${monNuevos} (sin contraseña)</li>` : ''}</ul>
+    ${nuevasC.length ? `<p class="nota">Nuevas: ${nuevasC.map(x => esc(nomMon(x) + ' ' + x.entrante.numero)).join(', ')}</p>` : ''}
+    <p class="nota">Lo nuevo se agrega. Los registros que no vienen en el archivo se conservan sin cambios. Nada se borra.</p></section>
+  ${modC.length || modT.length ? `<section class="card"><h3>Modificaciones a aplicar</h3><p class="nota">Marcá qué registros querés actualizar con los datos del archivo.</p>
+    <ul class="det" style="list-style:none;padding:0">${modC.map(([x, i]) => filaMod(x, i, 'cam')).join('')}${modT.map(([x, i]) => filaMod(x, i, 'tel')).join('')}</ul></section>` : ''}
+  <div class="fila"><button class="btn" data-accion="aplicarActualizacion">Confirmar actualización</button><button class="btn sec" data-accion="cancelarActualizacion">Cancelar</button></div>`);
+}
+async function aplicarActualizacion() {
+  const u = E.actualizacion; if (!u) return;
+  $$('input[data-t]').forEach(ch => { (ch.dataset.t === 'cam' ? u.cams : u.tels)[+ch.dataset.i].aplicar = ch.checked; });
+  await backupAutomatico('Antes de importar una actualización');
+  let orden = Math.max(0, ...E.mon.map(m => m.orden || 0));
+  const nuevosMon = u.mons.filter(m => !m.local).map(m => ({ ...m.entrante, id: E.mon.some(x => x.id === m.entrante.id) ? uid('m') : m.entrante.id, pass: null, orden: ++orden }));
+  const mapNuevo = new Map(u.mons.filter(m => !m.local).map((m, i) => ['nuevo:' + m.entrante.id, nuevosMon[i].id]));
+  if (nuevosMon.length) await dbPutMany('monitores', nuevosMon);
+  const ids = new Set(E.cam.map(c => c.id));
+  const camsPut = [], telsPut = [];
+  let nC = 0, mC = 0, nT = 0, mT = 0;
+  for (const x of u.cams) {
+    if (!x.aplicar) continue;
+    const monitorId = mapNuevo.get(x.monId) || x.monId;
+    if (x.estado === 'nueva') { camsPut.push({ ...x.entrante, id: ids.has(x.entrante.id) ? uid('c') : x.entrante.id, monitorId }); nC++; }
+    else { const upd = { ...x.local }; CAMPOS_CAM.forEach(k => upd[k] = x.entrante[k] ?? null); upd.modificado = x.entrante.modificado || ahora(); camsPut.push(upd); mC++; }
+  }
+  const idsT = new Set(E.tel.map(t => t.id));
+  for (const x of u.tels) {
+    if (!x.aplicar) continue;
+    if (x.estado === 'nueva') { telsPut.push({ ...x.entrante, id: idsT.has(x.entrante.id) ? uid('t') : x.entrante.id }); nT++; }
+    else { const upd = { ...x.local }; CAMPOS_TEL.forEach(k => upd[k] = x.entrante[k] ?? ''); upd.modificado = x.entrante.modificado || ahora(); telsPut.push(upd); mT++; }
+  }
+  await dbPutMany('camaras', camsPut); await dbPutMany('telefonos', telsPut);
+  const notas = await cfgGet('notas', []); const nn = [...new Set([...notas, ...u.notas])]; if (nn.length !== notas.length) await cfgSet('notas', nn);
+  await registrar('Actualización importada', `${u.archivo}: ${nC} cámaras nuevas, ${mC} modificadas, ${nT} teléfonos nuevos, ${mT} modificados`);
+  E.actualizacion = null; await cargar();
+  await avisar('Actualización aplicada', `Cámaras nuevas: ${nC}\nCámaras actualizadas: ${mC}\nTeléfonos nuevos: ${nT}\nTeléfonos actualizados: ${mT}\n\nSe guardó una copia de los datos anteriores en Copias automáticas.`);
+  ir('camaras');
+}
+
 /* ---------- copias de seguridad ---------- */
 async function armarBackup() {
   return { app: 'VISEGUR-MONITOREO', version: APP_VERSION, fecha: ahora(), telefonos: await dbAll('telefonos'), camaras: await dbAll('camaras'), monitores: await dbAll('monitores'), config: (await dbAll('config')).filter(c => ['seguridad', 'logo', 'notas', 'iniciado'].includes(c.id)), papelera: await dbAll('papelera') };
@@ -823,18 +1080,20 @@ async function armarBackup() {
 async function vBackup() {
   const bs = (await dbAll('backups')).sort((a, b) => b.fecha.localeCompare(a.fecha));
   let persist = null; try { persist = await navigator.storage?.persisted?.(); } catch { }
-  return marco('Copias de seguridad', `
-  <section class="card"><h3>Guardar copia</h3><p class="nota">Descargá una copia completa y guardala fuera del celular (Drive, WhatsApp, PC). Con ese archivo podés pasar todos los datos al otro dispositivo (celular ⇄ tablet).</p>
-    <button class="btn" data-accion="descargarBackup">Descargar copia completa</button></section>
-  <section class="card"><h3>Restaurar copia</h3><p class="nota">Por defecto agrega lo que falta sin reemplazar ningún registro existente.</p>
-    <div class="fila"><label class="btn sec" style="margin:0;color:var(--ink)">Elegir archivo de copia (.json)<input type="file" accept="application/json,.json" hidden id="restinput"></label></div></section>
+  return marco('Copia de seguridad', `
+  <section class="card"><h3>Generar actualización (ZIP)</h3><p class="nota">Prepara un ZIP con todas las cámaras y sus fotos, teléfonos, ubicaciones, descripciones y observaciones. Sirve como copia de seguridad y para compartir con los demás usuarios por WhatsApp, Bluetooth o correo. No incluye las contraseñas de los monitores.</p>
+    <button class="btn" data-accion="descargarBackup">Generar actualización</button></section>
+  <section class="card"><h3>Importar actualización (ZIP)</h3><p class="nota">Elegí el ZIP recibido. La app lo verifica, te muestra un resumen y no cambia nada hasta que confirmes. Nunca borra registros existentes y antes guarda una copia de tus datos actuales.</p>
+    <div class="fila"><label class="btn" style="margin:0;color:#fff">Importar actualización<input type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" hidden id="zipinput"></label></div></section>
+  <section class="card"><h3>Restaurar copia anterior (.json)</h3><p class="nota">Para copias descargadas con la versión anterior. Por defecto agrega lo que falta sin reemplazar nada.</p>
+    <div class="fila"><label class="btn sec" style="margin:0;color:var(--ink)">Elegir archivo .json<input type="file" accept="application/json,.json" hidden id="restinput"></label></div></section>
   <section class="card"><h3>Copias automáticas en este dispositivo</h3><p class="nota">Se guarda una por día y antes de restaurar o actualizar. Se conservan las últimas 5.</p>
     ${bs.length ? bs.map(b => `<div class="tel"><div class="info"><div>${esc(fFecha(b.fecha))}</div><div class="meta">${esc(b.motivo)} · ${b.datos?.telefonos?.length ?? 0} teléfonos · ${b.datos?.camaras?.length ?? 0} cámaras</div></div><button class="btn sec chico" data-accion="restaurarInterna" data-id="${esc(b.id)}">Restaurar</button></div>`).join('') : '<p class="nota">Todavía no hay copias automáticas.</p>'}
     <button class="btn sec chico" data-accion="backupAhora" style="margin-top:8px">Crear copia automática ahora</button></section>
   <p class="nota">Almacenamiento persistente del navegador: ${persist ? 'activado' : 'no confirmado'}.</p>`);
 }
 async function restaurar(datos, modo) {
-  if (datos?.app !== 'VISEGUR-MONITOREO') throw new Error('El archivo no es una copia de VISEGUR Monitoreo.');
+  if (datos?.app !== 'VISEGUR-MONITOREO') throw new Error('El archivo no es una copia de VISEGUR MOBILE.');
   await backupAutomatico('Antes de restaurar una copia');
   let n = { tel: 0, cam: 0, mon: 0 };
   const merge = async (store, arr, k) => {
@@ -900,7 +1159,13 @@ const ACC = {
   async xlsPorMon() { const m = E.mon.find(x => x.id === $('#dmon').value); if (!m) return; await guardarArchivo(`Camaras_${m.marca}.xlsx`, xlsx('Cámaras ' + m.marca, ENC_CAM, camOrden(E.cam.filter(c => c.monitorId === m.id)).map(filaCamXls))); },
   async pdfPorSec() { const s = $('#dsec').value; if (!s) return; toast('Generando PDF…'); await guardarArchivo(`Camaras_${s.replace(/\W+/g, '_')}.pdf`, new Blob([await pdfCamaras('Cámaras del sector ' + s, camOrden(E.cam.filter(c => c.sector === s)))], { type: 'application/pdf' })); },
   async xlsPorSec() { const s = $('#dsec').value; if (!s) return; await guardarArchivo(`Camaras_${s.replace(/\W+/g, '_')}.xlsx`, xlsx('Cámaras', ENC_CAM, camOrden(E.cam.filter(c => c.sector === s)).map(filaCamXls))); },
-  async descargarBackup() { await guardarArchivo(`VISEGUR_Monitoreo_copia_${hoyArchivo()}.json`, JSON.stringify(await armarBackup()), 'application/json'); await registrar('Copia descargada'); },
+  async descargarBackup() { toast('Preparando ZIP…'); const z = await generarZip(); await guardarArchivo(`VISEGUR_MOBILE_actualizacion_${hoyArchivo()}.zip`, z); await registrar('Actualización ZIP generada', `${E.cam.length} cámaras, ${E.tel.length} teléfonos`); },
+  async quitarDisp(cod) {
+    if (!await confirmar('Quitar dispositivo', `¿Quitar ${cod} de la lista de autorizados? Se libera el lugar para otro dispositivo.`, 'Quitar', true)) return;
+    await cfgSet('dispositivos', (await cfgGet('dispositivos', [])).filter(d => d.codigo !== cod)); await registrar('Dispositivo quitado', cod, 'acceso'); render();
+  },
+  async cancelarActualizacion() { E.actualizacion = null; ir('backup'); },
+  async aplicarActualizacion() { await aplicarActualizacion(); },
   async backupAhora() { await backupAutomatico('Copia manual'); toast('Copia creada'); render(); },
   async restaurarInterna(id) {
     const b = await dbGet('backups', id); if (!b) return;
@@ -973,7 +1238,6 @@ function montar(h) {
   }
   const qc = $('#qcam');
   if (qc) qc.oninput = () => { E.qcam = qc.value; $('#rescam').innerHTML = listaCam(qc.value); };
-  $$('.cam').forEach(el => el.onkeydown = e => { if (e.key === 'Enter') ir(el.dataset.ir); });
 
   const ft = $('#ftel');
   if (ft) ft.onsubmit = async e => {
@@ -1098,6 +1362,27 @@ function montar(h) {
     if (k === 'incluir') { const n = E.importacion.filas.filter(x => x.incluir).length; $('[data-accion=guardarImport]').textContent = `Importar ${n} registro${n === 1 ? '' : 's'}`; }
   };
 
+  const fd = $('#fdisp');
+  if (fd) fd.onsubmit = async e => {
+    e.preventDefault();
+    const lista = await cfgGet('dispositivos', []);
+    const raw = normCod($('#dcod').value);
+    if (raw.length !== 8) return avisar('Revisar', 'El código del dispositivo tiene 8 letras o números (ej.: AB12-CD34).');
+    const cod = raw.slice(0, 4) + '-' + raw.slice(4);
+    if (lista.some(d => d.codigo === cod)) return avisar('Ya autorizado', 'Ese dispositivo ya está en la lista.');
+    if (lista.length >= MAX_DISP) return avisar('Límite alcanzado', 'Ya hay 4 dispositivos autorizados.');
+    const clave = await claveDe(cod);
+    lista.push({ codigo: cod, nombre: $('#dnom').value.trim(), fecha: ahora(), clave });
+    await cfgSet('dispositivos', lista); await registrar('Dispositivo autorizado', `${$('#dnom').value.trim()} · ${cod}`, 'acceso');
+    await avisar('Clave generada', `Clave de activación para ${cod}:\n\n${clave}\n\nCopiala y enviásela a esa persona.`); render();
+  };
+  const zi = $('#zipinput');
+  if (zi) zi.onchange = async () => {
+    const f = zi.files[0]; zi.value = ''; if (!f) return;
+    toast('Verificando archivo…');
+    try { E.actualizacion = analizarActualizacion(await leerZipActualizacion(f), f.name); ir('actualizacion'); }
+    catch (e) { console.warn(e); avisar('Archivo rechazado', (e.message || 'El archivo no es válido.') + '\n\nNo se modificó ningún dato.'); }
+  };
   const ri = $('#restinput');
   if (ri) ri.onchange = async () => {
     const f = ri.files[0]; ri.value = ''; if (!f) return;
@@ -1120,13 +1405,15 @@ function montar(h) {
     await cargar();
     try { const r = await fetch('logo.png'); if (r.ok) E.logoDef = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); r.blob().then(b => fr.readAsDataURL(b)); }); } catch { }
     const m = await cfgGet('modo'); if (m) { try { if (!localStorage.getItem('modo')) { localStorage.setItem('modo', m); aplicarModo(); } } catch { } }
+    E.act = await verificarActivacion();
     backupAutomatico();
   } catch (e) {
     console.error(e);
     $('#app').innerHTML = `<main class="wrap"><div class="aviso">No se pudo abrir el almacenamiento del dispositivo: ${esc(e.message)}</div></main>`;
     return;
   }
+  ajustarBarraEstado();
   render();
-  window.__vm = { E, leerPDF, clasificar, xlsx, pdfTabla, pdfCamaras, armarBackup, restaurar };
+  window.__vm = { E, leerPDF, clasificar, xlsx, pdfTabla, pdfCamaras, armarBackup, restaurar, claveDe, generarZip };
 })();
 }

@@ -1,7 +1,19 @@
 {
   "appId": "com.visegur.monitoreo",
-  "appName": "VISEGUR Monitoreo",
+  "appName": "VISEGUR MOBILE",
   "webDir": "www",
-  "android": { "allowMixedContent": false },
-  "server": { "androidScheme": "https" }
+  "android": {
+    "allowMixedContent": false,
+    "adjustMarginsForEdgeToEdge": "force"
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DARK",
+      "backgroundColor": "#05070a"
+    }
+  }
 }

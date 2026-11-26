@@ -30,15 +30,15 @@ jobs:
       - name: Compilar APK firmado
         run: cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon
       - name: Renombrar APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk VISEGUR-Monitoreo-v1.0.${{ github.run_number }}.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk VISEGUR-MOBILE-v1.1.${{ github.run_number }}.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: VISEGUR-Monitoreo-APK
-          path: VISEGUR-Monitoreo-*.apk
+          name: VISEGUR-MOBILE-APK
+          path: VISEGUR-MOBILE-*.apk
       - name: Publicar versión para descargar
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: VISEGUR Monitoreo v1.0.${{ github.run_number }}
+          tag_name: v1.1.${{ github.run_number }}
+          name: VISEGUR MOBILE v1.1.${{ github.run_number }}
           body: APK para celular y tablet Android. Se instala encima de la versión anterior sin borrar los datos.
-          files: VISEGUR-Monitoreo-*.apk
+          files: VISEGUR-MOBILE-*.apk

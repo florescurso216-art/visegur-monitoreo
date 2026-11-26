@@ -3,7 +3,7 @@ const fs = require('fs'), path = require('path');
 const run = process.env.GITHUB_RUN_NUMBER || '1';
 const gradle = 'android/app/build.gradle';
 let g = fs.readFileSync(gradle, 'utf8');
-g = g.replace(/versionCode \d+/, `versionCode ${100 + Number(run)}`).replace(/versionName "[^"]*"/, `versionName "1.0.${run}"`);
+g = g.replace(/versionCode \d+/, `versionCode ${100 + Number(run)}`).replace(/versionName "[^"]*"/, `versionName "1.1.${run}"`);
 if (!g.includes('signingConfigs')) {
   g = g.replace(/buildTypes \{/, `signingConfigs {
         release {
@@ -32,4 +32,4 @@ for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
   if (!fs.existsSync(src)) continue;
   for (const n of ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']) fs.copyFileSync(src, path.join(dst, n));
 }
-console.log('Proyecto Android preparado. Versión 1.0.' + run);
+console.log('Proyecto Android preparado. Versión 1.1.' + run);
