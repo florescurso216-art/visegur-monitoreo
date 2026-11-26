@@ -6,49 +6,53 @@
 <meta name="theme-color" content="#0b0d10">
 <title>VISEGUR S.A. – MONITOREO</title>
 <style>
-/* VOICE: institucional, sobrio, de uso nocturno.
-   IDEA: consola de monitoreo — paneles grises sobre negro, acento azul mate.
-   PICTURE: escudo VISEGUR arriba; las fichas de cámara con foto grande.
-   COLOUR and TYPE: azul mate, negro, gris oscuro, blanco; sans del sistema.
-   LAYOUT: una columna en celular, dos en tablet/PC; botones de 56px. */
+/* VOICE: institucional, firme, de uso nocturno.
+   IDEA: el escudo VISEGUR: azul real esmaltado, marco plateado, águila negra.
+   PICTURE: el escudo arriba; botones como placas azules con borde plateado.
+   COLOUR and TYPE: azul real, plata, negro, blanco; marca en serif negrita como el logo.
+   LAYOUT: una columna en celular, grilla en tablet/PC; botones grandes. */
 :root{
-  --azul:#3b5f8a;--azul2:#2d4b70;--azulsuave:#dfe7f1;
-  --bg:#0b0d10;--panel:#1c2026;--panel2:#252a31;--borde:#323843;
-  --ink:#f3f5f8;--sub:#a9b2bf;--ok:#3f9a6a;--warn:#c9962e;--err:#c0504d;
+  --azul:#1f4fa3;--azul2:#163b7c;--azulclaro:#5b8ad6;--plata:#c3c8cf;--plata2:#8d949e;
+  --bg:#07090d;--panel:#151a22;--panel2:#1e2530;--borde:#3a4250;
+  --ink:#f3f5f8;--sub:#a9b2bf;--numero:#8fb4f0;--ok:#3f9a6a;--warn:#c9962e;--err:#c0504d;
   color-scheme:dark;
 }
 :root[data-modo=claro]{
-  --bg:#f2f4f7;--panel:#ffffff;--panel2:#eef2f7;--borde:#d3dbe6;
-  --ink:#11151a;--sub:#4f5b6b;color-scheme:light;
+  --bg:#f2f4f7;--panel:#ffffff;--panel2:#eef2f7;--borde:#c3c8cf;
+  --ink:#0d1015;--sub:#4f5b6b;--numero:#1f4fa3;color-scheme:light;
 }
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;background:var(--bg);color:var(--ink)}
 body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow-x:clip;min-height:100vh}
 button,input,select,textarea{font:inherit;color:inherit}
 .wrap{max-width:1040px;margin:0 auto;padding:16px max(16px,3vw) 64px}
-header.top{display:flex;align-items:center;gap:10px;padding:10px max(12px,3vw);background:var(--panel);border-bottom:1px solid var(--borde);position:sticky;top:0;z-index:5}
+header.top{display:flex;align-items:center;gap:10px;padding:10px max(12px,3vw);background:var(--panel);border-bottom:2px solid var(--azul);position:sticky;top:0;z-index:5}
 header.top h1{font-size:17px;margin:0;flex:1;letter-spacing:.2px}
 .ib{width:44px;height:44px;border-radius:10px;border:1px solid var(--borde);background:var(--panel2);display:grid;place-items:center;cursor:pointer;flex:none}
 .ib svg{width:22px;height:22px}
 .brand{text-align:center;padding:28px 0 8px}
-.brand .logo{width:min(150px,38vw);height:auto;display:block;margin:0 auto 12px}
+.brand .logo{width:min(190px,48vw);filter:drop-shadow(0 10px 14px rgba(0,0,0,.45));height:auto;display:block;margin:0 auto 12px}
 .brand .logo img{width:100%;height:auto;display:block}
-.brand h2{margin:0;font-size:28px;letter-spacing:1px}
+.marca{margin:0;font:900 clamp(34px,10vw,48px)/1 Georgia,"Times New Roman",serif;letter-spacing:1px}
+.marca .vis{color:var(--ink)}.marca .egur{color:var(--azul)}:root:not([data-modo=claro]) .marca .egur{color:var(--azulclaro)}
+.marca .sa{font-size:.45em;color:var(--sub);letter-spacing:2px;vertical-align:.5em}
+header.top h1{font-family:Georgia,"Times New Roman",serif}
 .brand .sub{color:var(--sub);font-size:14px;letter-spacing:.6px;margin-top:2px}
 .brand .sup{display:inline-block;margin-top:10px;padding:6px 14px;border:1px solid var(--borde);border-radius:999px;font-size:14px;background:var(--panel)}
 .menu{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;margin-top:26px}
-.big{display:flex;align-items:center;gap:14px;padding:20px 18px;min-height:84px;border-radius:14px;border:0;background:var(--azul);color:#fff;font-size:19px;font-weight:650;cursor:pointer;text-align:left;box-shadow:0 2px 0 var(--azul2)}
+.big{display:flex;align-items:center;gap:14px;padding:20px 18px;min-height:84px;border-radius:14px;border:2px solid var(--plata);background:linear-gradient(180deg,#3f72c7 0%,var(--azul) 45%,var(--azul2) 100%);color:#fff;font-size:19px;font-weight:700;cursor:pointer;text-align:left;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 3px 0 var(--plata2)}
 .big:active{transform:translateY(1px)}
 .big svg{width:30px;height:30px;flex:none}
 .big small{display:block;font-weight:400;font-size:13px;opacity:.85}
-.big.gris{background:var(--panel2);color:var(--ink);box-shadow:none;border:1px solid var(--borde)}
+.big.gris{background:linear-gradient(180deg,#2a2f37,#111418);color:#fff;border-color:var(--plata2)}
+:root[data-modo=claro] .big.gris{background:linear-gradient(180deg,#ffffff,#e3e7ec);color:var(--ink)}
 .search{display:flex;gap:8px;position:sticky;top:65px;z-index:4;background:var(--bg);padding:10px 0}
 .search input{flex:1;height:52px;border-radius:12px;border:1px solid var(--borde);background:var(--panel);padding:0 16px;font-size:17px}
 input,select,textarea{border:1px solid var(--borde);background:var(--panel);border-radius:10px;padding:10px 12px;font-size:16px;width:100%}
 textarea{min-height:110px;resize:vertical}
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--azul);outline-offset:1px}
 label{display:block;font-size:14px;color:var(--sub);margin:12px 0 4px}
-.btn{min-height:46px;padding:0 16px;border-radius:10px;border:1px solid var(--azul);background:var(--azul);color:#fff;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn{min-height:46px;padding:0 16px;border-radius:10px;border:1px solid var(--azul2);background:linear-gradient(180deg,#3366bb,var(--azul));color:#fff;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .btn.sec{background:transparent;color:var(--ink);border-color:var(--borde)}
 .btn.peligro{background:var(--err);border-color:var(--err)}
 .btn.chico{min-height:38px;padding:0 12px;font-size:14px}
@@ -58,8 +62,9 @@ label{display:block;font-size:14px;color:var(--sub);margin:12px 0 4px}
 .grupo h3{margin:0 0 6px;font-size:17px}
 .tel{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--borde)}
 .tel:first-of-type{border-top:0}
-.num{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;min-width:3.2em;color:var(--azul)}
-:root:not([data-modo=claro]) .num{color:#8fb1da}
+.num{font-size:clamp(34px,9vw,42px);line-height:1.05;font-weight:800;font-variant-numeric:tabular-nums;min-width:2.6em;color:var(--numero);letter-spacing:.5px}
+.num.ext{font-size:clamp(24px,7vw,30px);min-width:0;flex-basis:100%}
+a.btn{text-decoration:none}
 .tel .info{flex:1}
 .meta{color:var(--sub);font-size:13px}
 .chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--borde);color:var(--sub);margin-right:4px}

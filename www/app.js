@@ -107,6 +107,16 @@ async function primerUso() {
   await registrar('Primer inicio', `Se cargaron ${tels.length} teléfonos del listado del hospital y 3 monitores.`);
 }
 
+async function aplicarClavesSeed() {
+  const c = window.SEED?.claves;
+  if (!c || await cfgGet('seguridad')) return;
+  const mons = await dbAll('monitores');
+  for (const m of mons) if (!m.pass && c.monitores[m.marca]) m.pass = c.monitores[m.marca];
+  await dbPutMany('monitores', mons);
+  await cfgSet('seguridad', { salt: c.salt, check: c.check, adminSalt: null, adminHash: null, intentos: 0, bloqueoHasta: 0 });
+  await registrar('Claves de monitores precargadas', 'Noblex, Philips y Samsung', 'acceso');
+}
+
 async function backupAutomatico(motivo = 'Copia automática diaria') {
   try {
     const ult = await cfgGet('ultimoBackupAuto', '');
@@ -202,8 +212,7 @@ const I = {
   modo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   sol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
 };
-const LOGO_DEF = `<svg viewBox="0 0 120 140" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Escudo VISEGUR"><path d="M60 4 112 22v44c0 34-22 58-52 70C30 124 8 100 8 66V22z" fill="#3b5f8a"/><path d="M60 14 102 29v37c0 28-18 48-42 58C36 114 18 94 18 66V29z" fill="#11161d"/><path d="M36 44h12l12 40 12-40h12L66 102H54z" fill="#f3f5f8"/></svg>`;
-const logoHTML = () => E.logo ? `<img src="${esc(E.logo)}" alt="Logo VISEGUR">` : LOGO_DEF;
+const logoHTML = () => `<img src="${esc(E.logo || 'logo.png')}" alt="Logo VISEGUR">`;
 
 /* ---------- tema ---------- */
 function aplicarModo() {
@@ -269,7 +278,7 @@ function vInicio() {
   <main class="wrap" style="padding-top:0">
     <section class="brand">
       <div class="logo">${logoHTML()}</div>
-      <h2>VISEGUR S.A.</h2>
+      <h2 class="marca"><span class="vis">VIS</span><span class="egur">EGUR</span> <span class="sa">S.A.</span></h2>
       <div class="sub">MONITOREO · HOSPITAL DE NIÑOS</div>
       <div class="sup">SUPERVISOR: FLORES SAÚL</div>
     </section>
@@ -295,7 +304,7 @@ function buscarTel(q, soloPend) {
 }
 function filaTel(t, enGrupo) {
   const llamar = t.tipo === 'externo' ? `<a class="btn chico" href="tel:${esc(digits(t.numero).replace(/^/, '+'))}">Llamar</a>` : '';
-  return `<div class="tel"><div class="num">${esc(t.numero)}</div><div class="info">${enGrupo ? '' : `<div>${esc(t.sector)}</div>`}
+  return `<div class="tel"${t.tipo === 'externo' ? ' style="flex-wrap:wrap"' : ''}><div class="num${t.tipo === 'externo' ? ' ext' : ''}">${esc(t.numero)}</div><div class="info">${enGrupo ? '' : `<div>${esc(t.sector)}</div>`}
   <div class="meta">${t.tipo === 'externo' ? '<span class="chip ok">Externo</span>' : ''}${esc(t.hospital)} · ${esc(t.planta)}${t.descripcion ? ' · ' + esc(t.descripcion) : ''}</div>
   ${t.observaciones ? `<div class="meta">Obs.: ${esc(t.observaciones)}</div>` : ''}
   ${t.pendiente ? `<div class="meta"><span class="chip warn">Pendiente de revisión</span>${esc(t.motivo || '')}</div>` : ''}</div>
@@ -518,8 +527,8 @@ function vAdmin() {
     ${b('papelera', 'Papelera', 'Recuperar registros eliminados')}
     ${b('historial', 'Historial de cambios', 'Qué se modificó y cuándo')}
   </div>
-  <section class="card" style="margin-top:18px"><h3>Logo de la empresa</h3><p class="nota">Cargá el logo oficial de VISEGUR (PNG o JPG). Se muestra en la pantalla principal y en los PDF.</p>
-    <div class="fila"><label class="btn sec chico" style="margin:0;color:var(--ink)">Elegir logo<input type="file" accept="image/*" hidden id="logoinput"></label>${E.logo ? '<button class="btn sec chico" data-accion="quitarLogo">Volver al escudo provisorio</button>' : ''}</div></section>`);
+  <section class="card" style="margin-top:18px"><h3>Logo de la empresa</h3><p class="nota">La app ya trae el logo oficial de VISEGUR. Si cambia, podés cargar otro (PNG o JPG).</p>
+    <div class="fila"><label class="btn sec chico" style="margin:0;color:var(--ink)">Elegir logo<input type="file" accept="image/*" hidden id="logoinput"></label>${E.logo ? '<button class="btn sec chico" data-accion="quitarLogo">Volver al logo original</button>' : ''}</div></section>`);
 }
 
 /* ---------- importar PDF ---------- */
@@ -733,7 +742,8 @@ async function nuevoPDF(titulo) {
   const pdf = await PDFDocument.create();
   const f = await pdf.embedFont(StandardFonts.Helvetica), fb = await pdf.embedFont(StandardFonts.HelveticaBold);
   let logo = null;
-  if (E.logo) { try { logo = E.logo.startsWith('data:image/png') ? await pdf.embedPng(E.logo) : await pdf.embedJpg(E.logo); } catch { } }
+  const lg = E.logo || E.logoDef;
+  if (lg) { try { logo = lg.startsWith('data:image/png') ? await pdf.embedPng(lg) : await pdf.embedJpg(lg); } catch { } }
   const W = 595, H = 842, M = 40, azul = rgb(0.23, 0.37, 0.54), gris = rgb(0.35, 0.38, 0.42);
   const ctx = { pdf, f, fb, W, H, M, azul, gris, rgb, page: null, y: 0 };
   ctx.nueva = () => {
@@ -928,6 +938,16 @@ const ACC = {
   salirClaves() { cerrarSesion(); registrar('Sesión cerrada', '', 'acceso'); ir(''); },
   async entrarAdmin() {
     const s = await seguridad();
+    if (!s.adminHash) {
+      const nueva = await modal(`<h3>Crear clave de administrador</h3><p class="nota">Es la clave para modificar contraseñas y monitores. Debe ser distinta de la contraseña maestra.</p><form><label>Clave nueva</label><input type="password" id="na" required minlength="4" autocomplete="new-password"><label>Repetir</label><input type="password" id="nb" required autocomplete="new-password"><div class="fila" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn sec" data-c>Cancelar</button><button class="btn">Crear</button></div></form>`,
+        (m, c) => { $('[data-c]', m).onclick = () => c(null); $('form', m).onsubmit = e => { e.preventDefault(); c([$('#na', m).value, $('#nb', m).value]); }; });
+      if (!nueva) return;
+      if (nueva[0] !== nueva[1]) return avisar('Revisar', 'Las claves no coinciden.');
+      try { const k = await derivar(nueva[0], s.salt); if (await descifrar(k, s.check) === 'VISEGUR-OK') return avisar('Revisar', 'La clave de administrador debe ser distinta de la contraseña maestra.'); } catch { }
+      const adminSalt = sal();
+      await cfgSet('seguridad', { ...s, adminSalt, adminHash: await hashClave(nueva[0], adminSalt) });
+      E.claveAdmin = true; registrar('Clave de administrador creada', '', 'acceso'); ir('claves-admin'); return;
+    }
     const v = await pedirClave('Clave de administrador', 'Solo el administrador autorizado puede modificar claves y monitores.'); if (v == null) return;
     if (await hashClave(v, s.adminSalt) !== s.adminHash) { registrar('Clave de administrador incorrecta', '', 'acceso'); return avisar('Clave incorrecta', 'La clave de administrador no es correcta.'); }
     E.claveAdmin = true; registrar('Ingreso de administrador', '', 'acceso'); ir('claves-admin');
@@ -1030,7 +1050,7 @@ function montar(h) {
     e.preventDefault(); const a = fcm.a.value, b = fcm.b.value;
     if (a !== b) return avisar('Revisar', 'Las contraseñas no coinciden.');
     const s = await seguridad();
-    if (await hashClave(a, s.adminSalt) === s.adminHash) return avisar('Revisar', 'La contraseña maestra debe ser distinta de la clave de administrador.');
+    if (s.adminHash && await hashClave(a, s.adminSalt) === s.adminHash) return avisar('Revisar', 'La contraseña maestra debe ser distinta de la clave de administrador.');
     await backupAutomatico('Antes de cambiar la contraseña maestra');
     const salt = sal(), key = await derivar(a, salt);
     const mons = [];
@@ -1096,7 +1116,9 @@ function montar(h) {
     idb = await abrirDB();
     try { await navigator.storage?.persist?.(); } catch { }
     await primerUso();
+    await aplicarClavesSeed();
     await cargar();
+    try { const r = await fetch('logo.png'); if (r.ok) E.logoDef = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); r.blob().then(b => fr.readAsDataURL(b)); }); } catch { }
     const m = await cfgGet('modo'); if (m) { try { if (!localStorage.getItem('modo')) { localStorage.setItem('modo', m); aplicarModo(); } } catch { } }
     backupAutomatico();
   } catch (e) {
