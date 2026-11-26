@@ -93,6 +93,39 @@ async function registrar(accion, detalle = '', tipo = 'cambio') {
   } catch (e) { console.warn(e); }
 }
 
+/* ---------- colores de sala (Verde, Amarilla, Naranja…) ---------- */
+const COLORES = ['Verde', 'Amarilla', 'Naranja', 'Azul', 'Celeste', 'Roja', 'Rosa', 'Violeta', 'Blanca'];
+const colorEn = txt => { const t = norm(txt); return COLORES.find(c => new RegExp('\\b' + norm(c) + '\\b').test(t)) || ''; };
+const esGenerico = txt => /^(enfer|sala\b|sala de (paciente|medic|proced|juego))/i.test(norm(txt));
+// Asigna el color de sala a cada interno: los que lo nombran y los de enfermería/salas contiguos del mismo bloque.
+function inferirColores(lista) {
+  const grupos = new Map();
+  for (const t of lista) { const k = t.hospital + '|' + t.planta; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(t); }
+  for (const g of grupos.values()) {
+    g.sort((a, b) => (+digits(a.numero) || 0) - (+digits(b.numero) || 0));
+    const col = g.map(t => colorEn(t.sector));
+    for (const c of new Set(col.filter(Boolean))) {
+      const idx = col.map((x, i) => x === c ? i : -1).filter(i => i >= 0);
+      let a = Math.min(...idx), b = Math.max(...idx);
+      while (a > 0 && !col[a - 1] && esGenerico(g[a - 1].sector)) a--;
+      while (b < g.length - 1 && !col[b + 1] && esGenerico(g[b + 1].sector)) b++;
+      for (let i = a; i <= b; i++) if (!col[i]) col[i] = c;
+    }
+    g.forEach((t, i) => { t.colorInf = col[i]; });
+  }
+  return lista;
+}
+async function migrarColores() {
+  if (await cfgGet('migColores')) return;
+  const tels = await dbAll('telefonos');
+  inferirColores(tels.filter(t => t.tipo !== 'externo'));
+  const cambiados = tels.filter(t => t.color === undefined).map(t => { const { colorInf, ...r } = t; return { ...r, color: colorInf || '' }; });
+  if (cambiados.length) await dbPutMany('telefonos', cambiados);
+  await cfgSet('migColores', ahora());
+  await registrar('Colores de sala asignados', `${cambiados.filter(t => t.color).length} internos con color de sala`);
+}
+const chipColor = c => c ? `<span class="chip sala sala-${norm(c)}">Sala ${esc(c)}</span>` : '';
+
 async function primerUso() {
   const iniciado = await cfgGet('iniciado');
   if (iniciado) return;
@@ -382,7 +415,7 @@ function vInicio() {
 }
 
 /* ---------- teléfonos ---------- */
-const telHay = t => norm([t.sector, t.hospital, t.planta, t.numero, t.descripcion, t.observaciones, t.tipo].join(' '));
+const telHay = t => norm([t.sector, t.hospital, t.planta, t.numero, t.descripcion, t.observaciones, t.tipo, t.color ? 'sala ' + t.color + ' color ' + t.color : ''].join(' '));
 function buscarTel(q, soloPend) {
   const toks = norm(q).split(' ').filter(Boolean);
   return E.tel.filter(t => {
@@ -392,11 +425,11 @@ function buscarTel(q, soloPend) {
   });
 }
 function filaTel(t) {
-  const det = [['Sector', t.sector], ['Hospital', t.hospital], ['Planta', t.planta], ['Descripción', t.descripcion], ['Observaciones', t.observaciones]].filter(([, v]) => v);
+  const det = [['Sector', t.sector], ['Sala', t.color ? chipColor(t.color) : ''], ['Hospital', t.hospital], ['Planta', t.planta], ['Descripción', t.descripcion], ['Observaciones', t.observaciones]].filter(([, v]) => v);
   return `<article class="res">
     <div class="cap">${t.tipo === 'externo' ? 'NÚMERO EXTERNO' : 'INTERNO'}</div>
     <div class="n${t.tipo === 'externo' ? ' ext' : ''}">${esc(t.numero)}</div>
-    <ul class="det">${det.map(([k, v]) => `<li><b>${k}:</b> ${esc(v)}</li>`).join('')}
+    <ul class="det">${det.map(([k, v]) => `<li><b>${k}:</b> ${k === 'Sala' ? v : esc(v)}</li>`).join('')}
     ${t.pendiente ? `<li><span class="chip warn">Pendiente de revisión</span> ${esc(t.motivo || '')}</li>` : ''}</ul>
     <div class="acc">${t.tipo === 'externo' ? `<a class="btn chico" href="tel:+${esc(digits(t.numero))}">Llamar</a>` : ''}<button class="btn sec chico" data-accion="copiar" data-valor="${esc(t.numero)}">Copiar</button><button class="btn sec chico" data-ir="tel-editar-${esc(t.id)}">Editar</button></div>
   </article>`;
@@ -434,6 +467,7 @@ function vTelEditar(id) {
     <label for="f-hospital">Hospital</label><select id="f-hospital" name="hospital">${opt(HOSPITALES, t.hospital)}</select>
     <label for="f-planta">Planta</label><input id="f-planta" name="planta" list="plantas" value="${esc(t.planta)}"><datalist id="plantas">${PLANTAS.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <label for="f-desc">Descripción</label><input id="f-desc" name="descripcion" value="${esc(t.descripcion)}">
+    <label for="f-color">Color de sala</label><select id="f-color" name="color"><option value="">Sin color</option>${COLORES.map(c => `<option ${c === t.color ? 'selected' : ''}>${c}</option>`).join('')}</select>
     <label for="f-obs">Observaciones</label><textarea id="f-obs" name="observaciones">${esc(t.observaciones)}</textarea>
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pendiente" style="width:auto" ${t.pendiente ? 'checked' : ''}> Pendiente de revisión</label>
     ${t.motivo ? `<p class="nota">Motivo: ${esc(t.motivo)}</p>` : ''}
@@ -976,8 +1010,8 @@ async function leerZipActualizacion(file) {
   return { manifest, datos };
 }
 const CAMPOS_CAM = ['numero', 'sector', 'ubicacion', 'modelo', 'estado', 'descripcion', 'conecta', 'referencias', 'observaciones', 'foto'];
-const CAMPOS_TEL = ['tipo', 'numero', 'sector', 'hospital', 'planta', 'descripcion', 'observaciones', 'pendiente', 'motivo'];
-const difiere = (a, b, campos) => campos.filter(k => String(a[k] ?? '') !== String(b[k] ?? ''));
+const CAMPOS_TEL = ['tipo', 'numero', 'sector', 'hospital', 'planta', 'color', 'descripcion', 'observaciones', 'pendiente', 'motivo'];
+const difiere = (a, b, campos) => campos.filter(k => b[k] !== undefined && String(a[k] ?? '') !== String(b[k] ?? ''));
 function analizarActualizacion({ manifest, datos }, archivo) {
   const monLocal = m => E.mon.find(x => x.id === m.id) || E.mon.find(x => norm(x.marca) === norm(m.marca));
   const mons = datos.monitores.map(m => ({ entrante: m, local: monLocal(m) }));
@@ -1053,7 +1087,7 @@ async function aplicarActualizacion() {
   for (const x of u.tels) {
     if (!x.aplicar) continue;
     if (x.estado === 'nueva') { telsPut.push({ ...x.entrante, id: idsT.has(x.entrante.id) ? uid('t') : x.entrante.id }); nT++; }
-    else { const upd = { ...x.local }; CAMPOS_TEL.forEach(k => upd[k] = x.entrante[k] ?? ''); upd.modificado = x.entrante.modificado || ahora(); telsPut.push(upd); mT++; }
+    else { const upd = { ...x.local }; CAMPOS_TEL.forEach(k => { if (x.entrante[k] !== undefined) upd[k] = x.entrante[k]; }); upd.modificado = x.entrante.modificado || ahora(); telsPut.push(upd); mT++; }
   }
   await dbPutMany('camaras', camsPut); await dbPutMany('telefonos', telsPut);
   const notas = await cfgGet('notas', []); const nn = [...new Set([...notas, ...u.notas])]; if (nn.length !== notas.length) await cfgSet('notas', nn);
@@ -1141,8 +1175,8 @@ const ACC = {
   filtroMon(marca) { E.qcam = marca; render(); },
   atras() { history.length > 1 ? history.back() : ir(''); },
   async pdfCam(id) { const c = E.cam.find(x => x.id === id); toast('Generando PDF…'); await guardarArchivo(`Camara_${monDe(c)?.marca || ''}_${c.numero}.pdf`, new Blob([await pdfCamaras('Ficha de cámara', [c])], { type: 'application/pdf' })); },
-  async xlsTel() { await guardarArchivo(`Telefonos_Hospital_${hoyArchivo()}.xlsx`, xlsx('Teléfonos', ['Hospital', 'Planta', 'Número', 'Tipo', 'Sector', 'Descripción', 'Observaciones', 'Pendiente', 'Motivo'], telOrden().map(t => [t.hospital, t.planta, /^\d+$/.test(t.numero) ? +t.numero : t.numero, t.tipo, t.sector, t.descripcion, t.observaciones, t.pendiente ? 'Sí' : 'No', t.motivo]))); },
-  async pdfTel() { toast('Generando PDF…'); await guardarArchivo(`Telefonos_Hospital_${hoyArchivo()}.pdf`, new Blob([await pdfTabla('Teléfonos del Hospital', [{ t: 'Hospital', w: .14 }, { t: 'Planta', w: .16 }, { t: 'Número', w: .14 }, { t: 'Sector', w: .36 }, { t: 'Observaciones', w: .2 }], telOrden().map(t => [t.hospital, t.planta, t.numero, t.sector + (t.descripcion ? ' - ' + t.descripcion : ''), (t.pendiente ? '[Revisar] ' : '') + (t.observaciones || '')]))], { type: 'application/pdf' })); },
+  async xlsTel() { await guardarArchivo(`Telefonos_Hospital_${hoyArchivo()}.xlsx`, xlsx('Teléfonos', ['Hospital', 'Planta', 'Número', 'Tipo', 'Sector', 'Sala (color)', 'Descripción', 'Observaciones', 'Pendiente', 'Motivo'], telOrden().map(t => [t.hospital, t.planta, /^\d+$/.test(t.numero) ? +t.numero : t.numero, t.tipo, t.sector, t.color || '', t.descripcion, t.observaciones, t.pendiente ? 'Sí' : 'No', t.motivo]))); },
+  async pdfTel() { toast('Generando PDF…'); await guardarArchivo(`Telefonos_Hospital_${hoyArchivo()}.pdf`, new Blob([await pdfTabla('Teléfonos del Hospital', [{ t: 'Hospital', w: .14 }, { t: 'Planta', w: .16 }, { t: 'Número', w: .14 }, { t: 'Sector', w: .36 }, { t: 'Observaciones', w: .2 }], telOrden().map(t => [t.hospital, t.planta, t.numero, t.sector + (t.color ? ' [Sala ' + t.color + ']' : '') + (t.descripcion ? ' - ' + t.descripcion : ''), (t.pendiente ? '[Revisar] ' : '') + (t.observaciones || '')]))], { type: 'application/pdf' })); },
   async xlsCam() { await guardarArchivo(`Camaras_${hoyArchivo()}.xlsx`, xlsx('Cámaras', ENC_CAM, camOrden(E.cam).map(filaCamXls))); },
   async pdfCams() { toast('Generando PDF…'); await guardarArchivo(`Camaras_${hoyArchivo()}.pdf`, new Blob([await pdfCamaras('Inventario de cámaras', camOrden(E.cam))], { type: 'application/pdf' })); },
   async pdfPorMon() { const m = E.mon.find(x => x.id === $('#dmon').value); if (!m) return; toast('Generando PDF…'); await guardarArchivo(`Camaras_${m.marca}.pdf`, new Blob([await pdfCamaras('Cámaras del monitor ' + m.identificacion, camOrden(E.cam.filter(c => c.monitorId === m.id)))], { type: 'application/pdf' })); },
@@ -1172,7 +1206,8 @@ const ACC = {
   async guardarImport() {
     const filas = E.importacion.filas.filter(f => f.incluir && digits(f.numero) && f.sector.trim());
     const ex = new Set(E.tel.map(t => digits(t.numero)));
-    const nuevos = filas.filter(f => !ex.has(digits(f.numero))).map(f => ({ id: uid('t'), tipo: digits(f.numero).length >= 7 ? 'externo' : 'interno', hospital: f.hospital || 'Otro', planta: f.planta, numero: f.numero.trim(), sector: f.sector.trim(), descripcion: '', observaciones: '', pendiente: f.estado === 'Revisar', motivo: f.estado === 'Revisar' ? f.nota : '', origen: 'PDF ' + E.importacion.archivos.join(', '), creado: ahora(), modificado: ahora() }));
+    inferirColores(E.importacion.filas.filter(f => digits(f.numero)));
+    const nuevos = filas.filter(f => !ex.has(digits(f.numero))).map(f => ({ id: uid('t'), tipo: digits(f.numero).length >= 7 ? 'externo' : 'interno', hospital: f.hospital || 'Otro', planta: f.planta, numero: f.numero.trim(), sector: f.sector.trim(), color: f.colorInf || '', descripcion: '', observaciones: '', pendiente: f.estado === 'Revisar', motivo: f.estado === 'Revisar' ? f.nota : '', origen: 'PDF ' + E.importacion.archivos.join(', '), creado: ahora(), modificado: ahora() }));
     await dbPutMany('telefonos', nuevos);
     await registrar('Importación de PDF', `${nuevos.length} teléfonos agregados desde ${E.importacion.archivos.join(', ')}`);
     E.importacion = null; await cargar();
@@ -1230,7 +1265,7 @@ function montar(h) {
     e.preventDefault();
     const id = ft.dataset.id, fd = Object.fromEntries(new FormData(ft));
     const previo = E.tel.find(t => t.id === id);
-    const t = { ...(previo || { id: uid('t'), creado: ahora(), origen: 'Carga manual' }), tipo: fd.tipo, numero: fd.numero.trim(), sector: fd.sector.trim(), hospital: fd.hospital, planta: fd.planta.trim(), descripcion: fd.descripcion.trim(), observaciones: fd.observaciones.trim(), pendiente: !!fd.pendiente, modificado: ahora() };
+    const t = { ...(previo || { id: uid('t'), creado: ahora(), origen: 'Carga manual' }), tipo: fd.tipo, numero: fd.numero.trim(), sector: fd.sector.trim(), hospital: fd.hospital, planta: fd.planta.trim(), descripcion: fd.descripcion.trim(), observaciones: fd.observaciones.trim(), pendiente: !!fd.pendiente, color: fd.color || '', modificado: ahora() };
     if (!t.pendiente) t.motivo = '';
     const dup = E.tel.find(x => x.id !== t.id && digits(x.numero) === digits(t.numero));
     if (dup && !await confirmar('Número duplicado', `El número ${t.numero} ya está registrado para “${dup.sector}”. ¿Guardar igual?`, 'Guardar igual')) return;
@@ -1374,6 +1409,7 @@ function montar(h) {
     try { await navigator.storage?.persist?.(); } catch { }
     await primerUso();
     await aplicarClavesSeed();
+    await migrarColores();
     await cargar();
     try { const r = await fetch('logo.png'); if (r.ok) E.logoDef = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); r.blob().then(b => fr.readAsDataURL(b)); }); } catch { }
     const m = await cfgGet('modo'); if (m) { try { if (!localStorage.getItem('modo')) { localStorage.setItem('modo', m); aplicarModo(); } } catch { } }
