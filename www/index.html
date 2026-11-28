@@ -109,13 +109,35 @@ a.btn{text-decoration:none}
 .det b{color:var(--sub);font-weight:700}
 .acc{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:8px}
 .mini{max-width:520px;margin:0 auto 14px;border-radius:20px;overflow:hidden;cursor:zoom-in}
+.mini{position:relative;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 .mini img{width:100%;max-height:220px;object-fit:cover;display:block}
+.cuenta{position:absolute;right:12px;bottom:12px;background:rgba(5,8,20,.72);color:#fff;font-size:13px;font-weight:700;padding:5px 12px;border-radius:999px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none}
 .grupo-t{font-size:13px;color:var(--sub);text-align:center;margin:24px 0 10px;letter-spacing:.2em;text-transform:uppercase}
 
 /* fichas, fotos y tablas */
 .foto{aspect-ratio:4/3;background:var(--panel2);display:grid;place-items:center;color:var(--sub);font-size:14px;text-align:center;padding:10px;border-radius:22px;overflow:hidden}
 .foto img{width:100%;height:100%;object-fit:cover;display:block}
 .ficha .foto{padding:0;cursor:zoom-in}
+.tit-fotos{margin:0 0 10px;font-size:17px}
+.galeria{position:relative}
+.galeria .cuenta{top:12px;bottom:auto}
+.carrusel{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:22px;aspect-ratio:4/3;background:var(--panel2);scrollbar-width:none;overscroll-behavior-x:contain}
+.carrusel::-webkit-scrollbar{display:none}
+.carrusel>div{flex:0 0 100%;scroll-snap-align:center;cursor:zoom-in}
+.carrusel img{width:100%;height:100%;object-fit:cover;display:block}
+.tiras{display:flex;gap:8px;overflow-x:auto;padding:10px 2px 2px;scrollbar-width:none}
+.tiras::-webkit-scrollbar{display:none}
+.tira{flex:0 0 64px;height:64px;border-radius:14px;overflow:hidden;border:2px solid transparent;padding:0;background:var(--panel2);cursor:pointer;opacity:.55;transition:opacity .2s,border-color .2s}
+.tira.act{border-color:var(--marca);opacity:1}
+.tira img{width:100%;height:100%;object-fit:cover;display:block}
+.gridfotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+.pf{position:relative;aspect-ratio:1;border-radius:16px;overflow:hidden;background:var(--panel2);border:2px solid var(--borde)}
+.pf.portada{border-color:var(--marca)}
+.pf img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.pf-b{position:absolute;top:6px;width:32px;height:32px;border-radius:50%;border:0;background:rgba(5,8,20,.72);color:#fff;font-size:15px;padding:0;cursor:pointer;display:grid;place-items:center}
+.pf-x{right:6px}.pf-star{left:6px;color:#ffd166;font-size:18px}
+.etq{position:absolute;left:6px;bottom:6px;background:var(--marca);color:#fff;font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px}
+label:has(input[data-foto]:disabled){opacity:.45;pointer-events:none}
 .ficha dl{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:8px 14px;margin:16px 0}
 .ficha dt{color:var(--sub);font-size:14px;font-weight:700}
 .ficha dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -136,6 +158,11 @@ td input,td select{padding:8px 10px;font-size:15px;min-width:90px;border-radius:
 .modal h3{margin:0 0 8px}
 .zoom{position:fixed;inset:0;background:#000;z-index:60;display:flex;align-items:center;justify-content:center}
 .zoom img{max-width:100%;max-height:100%;object-fit:contain}
+.z-b{border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:grid;place-items:center;padding:0}
+.z-x{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px;width:46px;height:46px;font-size:20px}
+.z-nav{position:absolute;top:50%;transform:translateY(-50%);width:50px;height:50px;font-size:32px;line-height:1}
+.z-prev{left:12px}.z-next{right:12px}
+.z-cont{position:absolute;bottom:calc(22px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);color:#fff;background:rgba(255,255,255,.16);padding:6px 16px;border-radius:999px;font-weight:700;font-size:14px;letter-spacing:.05em}
 .toast{position:fixed;left:50%;bottom:calc(112px + var(--sab));transform:translateX(-50%);background:var(--solido);border:1px solid var(--borde);color:var(--ink);padding:12px 20px;border-radius:18px;z-index:70;font-size:15px;max-width:90vw;box-shadow:0 10px 30px rgba(0,0,0,.4)}
 
 /* pie y barra inferior */

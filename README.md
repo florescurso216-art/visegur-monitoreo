@@ -5,7 +5,7 @@ Funciona **sin internet** en celular y tablet Android.
 
 ## Qué hace
 - **Buscar teléfono**: 159 internos del Hospital Materno Infantil (Pediatría y Maternidad) ya cargados, más el número externo de Monitoreo (+54 388 424-5005). Busca por sector o por número.
-- **Buscar cámara**: inventario con foto del lugar, monitor, número, ubicación, sectores que conecta y estado. Cada cámara se identifica por **monitor + número**.
+- **Buscar cámara**: inventario con **varias fotos por cámara** (hasta 12; en la lista se ve solo la portada y al entrar se ven todas en galería), monitor, monitor, número, ubicación, sectores que conecta y estado. Cada cámara se identifica por **monitor + número**.
 - **Claves de monitores**: protegidas con contraseña maestra (cifradas en el dispositivo, bloqueo tras 5 intentos, cierre por inactividad, registro de accesos). Solo el administrador modifica claves.
 - **Importar PDF** de teléfonos con vista previa, detección de duplicados y revisión manual.
 - **Descargas** en Excel y PDF (sin claves) y **copias de seguridad** para pasar los datos entre celular y tablet.

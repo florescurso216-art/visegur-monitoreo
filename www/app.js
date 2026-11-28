@@ -2,7 +2,7 @@
    App offline: teléfonos internos, inventario de cámaras, claves de monitores. */
 {
 'use strict';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const APP_NOMBRE = 'VISEGUR MOBILE';
 const ZIP_APP = 'VISEGUR-MOBILE';
 const DB_NAME = 'visegur-monitoreo';
@@ -284,10 +284,30 @@ function pedirClave(titulo, texto) {
   return modal(`<h3>${esc(titulo)}</h3><p class="nota">${esc(texto)}</p><form><input type="password" inputmode="numeric" autocomplete="off" id="mclave" aria-label="Clave"><div class="fila" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn sec" data-c>Cancelar</button><button class="btn">Ingresar</button></div></form>`,
     (m, c) => { $('#mclave', m).focus(); $('[data-c]', m).onclick = () => c(null); $('form', m).onsubmit = e => { e.preventDefault(); c($('#mclave', m).value); }; });
 }
-function zoomFoto(src) {
-  const z = document.createElement('div'); z.className = 'zoom'; z.innerHTML = `<img alt="Foto ampliada">`; $('img', z).src = src;
-  z.onclick = () => z.remove(); document.body.append(z);
+/* fotos de cámaras: `fotos` guarda todas; `foto` es siempre la portada (compatible con versiones anteriores) */
+const MAX_FOTOS = 12;
+const esFoto = f => typeof f === 'string' && f.startsWith('data:image');
+const fotosDe = c => { const l = Array.isArray(c?.fotos) ? c.fotos.filter(esFoto) : []; return l.length ? l : esFoto(c?.foto) ? [c.foto] : []; };
+function verFotos(lista, i = 0) {
+  if (!lista.length) return;
+  const varias = lista.length > 1;
+  const z = document.createElement('div'); z.className = 'zoom';
+  z.innerHTML = `<img alt="Foto ampliada"><button type="button" class="z-b z-x" aria-label="Cerrar">✕</button>${varias ? '<button type="button" class="z-b z-nav z-prev" aria-label="Foto anterior">‹</button><button type="button" class="z-b z-nav z-next" aria-label="Foto siguiente">›</button><div class="z-cont"></div>' : ''}`;
+  const img = $('img', z), ct = $('.z-cont', z);
+  const ver = k => { i = (k + lista.length) % lista.length; img.src = lista[i]; if (ct) ct.textContent = `${i + 1} / ${lista.length}`; };
+  let x0 = null, deslizo = false;
+  z.onclick = e => {
+    if (deslizo) { deslizo = false; return; }
+    if (e.target.closest('.z-prev')) ver(i - 1); else if (e.target.closest('.z-next')) ver(i + 1); else z.remove();
+  };
+  z.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  z.addEventListener('touchend', e => {
+    if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (varias && Math.abs(dx) > 50) { deslizo = true; ver(i + (dx < 0 ? 1 : -1)); setTimeout(() => deslizo = false, 400); }
+  });
+  ver(i); document.body.append(z);
 }
+const zoomFoto = src => verFotos([src]);
 async function copiar(texto) {
   try { await navigator.clipboard.writeText(texto); toast('Copiado'); }
   catch {
@@ -390,7 +410,8 @@ document.addEventListener('click', async e => {
   const a = b.dataset.accion, id = b.dataset.id;
   if (a === 'modo') cambiarModo();
   else if (a === 'copiar') copiar(b.dataset.valor);
-  else if (a === 'zoom') zoomFoto(b.dataset.src || $('img', b)?.src || '');
+  else if (a === 'zoom') { const cam = b.dataset.cam && E.cam.find(x => x.id === b.dataset.cam); cam ? verFotos(fotosDe(cam), +b.dataset.i || 0) : zoomFoto(b.dataset.src || $('img', b)?.src || ''); }
+  else if (a === 'irFoto') { const car = $('.carrusel'); if (car) car.scrollTo({ left: car.clientWidth * (+b.dataset.i || 0), behavior: 'smooth' }); }
   else if (ACC[a]) ACC[a](id, b);
 });
 
@@ -489,13 +510,13 @@ function buscarCam(q) {
 const chipEstado = e => e ? `<span class="chip ${e === 'Funciona' ? 'ok' : e === 'Sin verificar' ? '' : 'err'}">${esc(e)}</span>` : '';
 function tarjetaCam(c) {
   const m = monDe(c) || {};
-  const corto = t => t && t.length > 180 ? t.slice(0, 177) + '…' : t;
+  const corto = t => t && t.length > 180 ? t.slice(0, 177) + '…' : t, fs = fotosDe(c);
   const det = [['Monitor', m.identificacion ? `${m.identificacion} (${m.equipo || ''})` : ''], ['Dirección / ubicación', c.ubicacion], ['Sector', c.sector], ['Descripción', corto(c.descripcion)], ['Conecta con', c.conecta], ['Observaciones', corto(c.observaciones)]].filter(([, v]) => v);
   return `<article class="res">
     <div class="cap">CÁMARA · ${esc(m.marca || 'Sin monitor')}</div>
     <div class="n">N.º ${esc(c.numero)}</div>
     <ul class="det">${det.map(([k, v]) => `<li><b>${k}:</b> ${esc(v)}</li>`).join('')}<li><b>Estado:</b> ${chipEstado(c.estado) || '—'}</li></ul>
-    ${c.foto ? `<div class="mini" data-accion="zoom" data-src="${esc(c.foto)}"><img src="${esc(c.foto)}" alt="Foto del lugar de la cámara" loading="lazy"></div>` : '<p class="meta">Sin foto cargada</p>'}
+    ${fs.length ? `<div class="mini" data-ir="camara-${esc(c.id)}" role="button" aria-label="Ver todas las fotos"><img src="${esc(fs[0])}" alt="Foto del lugar de la cámara" loading="lazy">${fs.length > 1 ? `<span class="cuenta">📷 ${fs.length} fotos</span>` : ''}</div>` : '<p class="meta">Sin foto cargada</p>'}
     <div class="acc"><button class="btn chico" data-ir="camara-${esc(c.id)}">Ver todos los detalles</button><button class="btn sec chico" data-ir="cam-editar-${esc(c.id)}">Editar</button></div>
   </article>`;
 }
@@ -517,27 +538,36 @@ function vFicha(id) {
   if (!c) return marco('Cámara', '<div class="vacio">La cámara no existe.</div>');
   const m = monDe(c) || {};
   const filas = [['Número de cámara', c.numero], ['Monitor', m.identificacion || '—'], ['Marca del monitor', m.marca ? `${m.marca} (${m.equipo || ''})` : '—'], ['Sector', c.sector], ['Ubicación exacta', c.ubicacion], ['Descripción detallada', c.descripcion], ['Sectores que conecta', c.conecta], ['Referencias de ubicación', c.referencias], ['Observaciones', c.observaciones], ['Modelo de cámara', c.modelo], ['Estado', c.estado]];
+  const fs = fotosDe(c), cid = esc(c.id);
+  const galeria = !fs.length ? '<div class="foto">Todavía no se cargó ninguna imagen para esta cámara.</div>' : `
+    <div class="galeria">
+      <div class="carrusel">${fs.map((f, i) => `<div data-accion="zoom" data-cam="${cid}" data-i="${i}"><img src="${esc(f)}" alt="Foto ${i + 1} del sector de la cámara" ${i ? 'loading="lazy"' : ''}></div>`).join('')}</div>
+      ${fs.length > 1 ? `<span class="cuenta" id="carcont">1 / ${fs.length}</span>` : ''}
+    </div>
+    ${fs.length > 1 ? `<div class="tiras">${fs.map((f, i) => `<button type="button" class="tira ${i ? '' : 'act'}" data-accion="irFoto" data-i="${i}" aria-label="Foto ${i + 1}"><img src="${esc(f)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}`;
   return marco(nomCam(c), `<article class="ficha card">
-    <div class="foto" ${c.foto ? `data-accion="zoom" data-src="${esc(c.foto)}"` : ''}>${c.foto ? `<img src="${esc(c.foto)}" alt="Foto del sector de la cámara">` : 'Todavía no se cargó ninguna imagen para esta cámara.'}</div>
-    ${c.foto ? '<p class="nota">Tocá la foto para ampliarla. Es una referencia del lugar, no una imagen en vivo.</p>' : ''}
+    <h3 class="tit-fotos">Fotos del sector <span class="meta">${fs.length ? `(${fs.length})` : ''}</span></h3>
+    ${galeria}
+    ${fs.length ? `<p class="nota">${fs.length > 1 ? 'Deslizá para ver todas las fotos. ' : ''}Tocá una foto para verla en pantalla completa. Es una referencia del lugar, no una imagen en vivo.</p>` : ''}
     <dl>${filas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v ? esc(v) : '<span class="meta">—</span>'}</dd>`).join('')}</dl>
     <p class="meta">Última modificación: ${esc(fFecha(c.modificado))}</p>
     <div class="fila"><button class="btn" data-ir="cam-editar-${esc(c.id)}">Editar</button><button class="btn sec" data-accion="pdfCam" data-id="${esc(c.id)}">Descargar ficha PDF</button><button class="btn sec" data-ir="camaras">Volver a cámaras</button></div>
   </article>`);
 }
 function vCamEditar(id) {
-  const c = id === 'nuevo' ? { monitorId: E.mon[0]?.id, numero: '', sector: '', ubicacion: '', modelo: '', descripcion: '', conecta: '', referencias: '', observaciones: '', estado: 'Funciona', foto: null } : E.cam.find(x => x.id === id);
+  const c = id === 'nuevo' ? { monitorId: E.mon[0]?.id, numero: '', sector: '', ubicacion: '', modelo: '', descripcion: '', conecta: '', referencias: '', observaciones: '', estado: 'Funciona', foto: null, fotos: [] } : E.cam.find(x => x.id === id);
   if (!c) return marco('Cámara', '<div class="vacio">La cámara no existe.</div>');
-  E.fotoTemp = c.foto || null;
+  E.fotosTemp = [...fotosDe(c)];
   const campo = (n, l, v, ta) => `<label for="c-${n}">${l}</label>${ta ? `<textarea id="c-${n}" name="${n}">${esc(v)}</textarea>` : `<input id="c-${n}" name="${n}" value="${esc(v)}">`}`;
   return marco(id === 'nuevo' ? 'Registrar cámara' : 'Editar ' + nomCam(c), `
   <form id="fcam" class="card" data-id="${esc(id)}">
-    <div class="foto" id="prevfoto" style="border-radius:12px;overflow:hidden;padding:0"></div>
-    <div class="fila" style="margin-top:8px">
-      <label class="btn sec chico" style="margin:0;color:var(--ink)">Tomar foto<input type="file" accept="image/*" capture="environment" hidden data-foto></label>
-      <label class="btn sec chico" style="margin:0;color:var(--ink)">Elegir de la galería<input type="file" accept="image/*" hidden data-foto></label>
-      <button type="button" class="btn sec chico" id="quitarfoto">Quitar foto</button>
+    <h3 class="tit-fotos">Fotos de la cámara <span class="meta" id="cantfotos"></span></h3>
+    <div class="gridfotos" id="prevfotos"></div>
+    <div class="fila" style="margin-top:10px">
+      <label class="btn sec chico" style="margin:0;color:var(--ink)">📷 Tomar foto<input type="file" accept="image/*" capture="environment" hidden data-foto></label>
+      <label class="btn sec chico" style="margin:0;color:var(--ink)">🖼️ Agregar de la galería<input type="file" accept="image/*" multiple hidden data-foto></label>
     </div>
+    <p class="nota">Podés cargar hasta ${MAX_FOTOS} fotos. La marcada como <b>★ Portada</b> es la única que se ve en la lista de cámaras; al entrar a la cámara se ven todas. Tocá ☆ en otra foto para hacerla portada.</p>
     <label for="c-monitor">Monitor</label><select id="c-monitor" name="monitorId">${E.mon.map(m => `<option value="${esc(m.id)}" ${m.id === c.monitorId ? 'selected' : ''}>${esc(m.identificacion)} (${esc(m.equipo)})</option>`).join('')}</select>
     <label for="c-numero">Número o identificación de la cámara</label><input id="c-numero" name="numero" required maxlength="12" autocapitalize="characters" placeholder="Ej.: 8 o D7" value="${esc(c.numero)}">
     ${campo('sector', 'Sector donde está ubicada', c.sector)}
@@ -551,11 +581,16 @@ function vCamEditar(id) {
     <div class="fila" style="margin-top:16px"><button class="btn">Guardar</button><button type="button" class="btn sec" data-accion="atras">Cancelar</button>${id !== 'nuevo' ? `<span style="flex:1"></span><button type="button" class="btn peligro" data-accion="borrarCam" data-id="${esc(id)}">Eliminar cámara</button>` : ''}</div>
   </form>`);
 }
-function pintarFoto() {
-  const p = $('#prevfoto'); if (!p) return;
-  p.innerHTML = E.fotoTemp ? `<img alt="Foto del sector">` : '<span style="padding:20px">Todavía no se cargó ninguna imagen</span>';
-  if (E.fotoTemp) $('img', p).src = E.fotoTemp;
-  $('#quitarfoto').disabled = !E.fotoTemp;
+function pintarFotos() {
+  const p = $('#prevfotos'); if (!p) return;
+  const fs = E.fotosTemp;
+  $('#cantfotos').textContent = `(${fs.length} de ${MAX_FOTOS})`;
+  p.innerHTML = fs.length ? fs.map((f, i) => `<div class="pf ${i ? '' : 'portada'}"><img alt="Foto ${i + 1}" data-i="${i}">${i ? `<button type="button" class="pf-b pf-star" data-portada="${i}" aria-label="Usar como portada">☆</button>` : '<span class="etq">★ Portada</span>'}<button type="button" class="pf-b pf-x" data-quitar="${i}" aria-label="Quitar foto">✕</button></div>`).join('')
+    : '<div class="foto" style="grid-column:1/-1;aspect-ratio:auto;padding:28px">Todavía no se cargó ninguna imagen</div>';
+  $$('img[data-i]', p).forEach(im => { im.src = fs[+im.dataset.i]; im.onclick = () => verFotos(fs, +im.dataset.i); });
+  $$('[data-portada]', p).forEach(b => b.onclick = () => { fs.unshift(...fs.splice(+b.dataset.portada, 1)); pintarFotos(); toast('Portada cambiada'); });
+  $$('[data-quitar]', p).forEach(b => b.onclick = async () => { if (await confirmar('Quitar foto', 'Se quita esta foto. La cámara y las demás fotos siguen registradas.', 'Quitar')) { fs.splice(+b.dataset.quitar, 1); pintarFotos(); } });
+  $$('[data-foto]').forEach(inp => inp.disabled = fs.length >= MAX_FOTOS);
 }
 function comprimirFoto(file) {
   return new Promise((res, rej) => {
@@ -651,11 +686,11 @@ function vAdmin() {
   const b = (ir, t, s) => `<button class="big gris" data-ir="${ir}" style="min-height:70px"><span>${t}<small>${s}</small></span></button>`;
   return marco('Administración', `<div class="menu" style="margin-top:10px">
     ${b('tel-editar-nuevo', 'Agregar teléfono', 'Interno o número externo')}
-    ${b('cam-editar-nuevo', 'Agregar cámara', 'Con foto, ubicación y conexiones')}
+    ${b('cam-editar-nuevo', 'Agregar cámara', 'Con fotos, ubicación y conexiones')}
     ${b('importar', 'Importar PDF de teléfonos', 'Lee sectores y números automáticamente')}
     ${b('telefonos-pendientes', 'Revisar pendientes', pend + ' teléfono' + (pend === 1 ? '' : 's') + ' por revisar')}
     ${b('claves', 'Administrar monitores', 'Claves, usuarios y equipos (protegido)')}
-    ${b('camaras', 'Administrar fotografías', 'Editá cada cámara para cambiar su foto')}
+    ${b('camaras', 'Administrar fotografías', 'Editá cada cámara para agregar, quitar o elegir la portada')}
     ${b('descargas', 'Descargar información', 'Excel y PDF')}
     ${b('backup', 'Copia de seguridad y actualizaciones', 'Generar o importar ZIP para compartir')}
     ${b('dispositivos', 'Estado de activación', 'Ver datos de este dispositivo')}
@@ -868,8 +903,8 @@ function xlsx(hoja, enc1, filas) {
 }
 const telOrden = () => [...E.tel].sort((a, b) => a.hospital.localeCompare(b.hospital) || PLANTAS.indexOf(a.planta) - PLANTAS.indexOf(b.planta) || +digits(a.numero) - +digits(b.numero));
 const camOrden = arr => [...arr].sort((a, b) => (monDe(a)?.orden || 9) - (monDe(b)?.orden || 9) || ordenId(a, b));
-const filaCamXls = c => { const m = monDe(c) || {}; return [m.marca || '', m.identificacion || '', m.equipo || '', /^\d+$/.test(String(c.numero)) ? +c.numero : String(c.numero), c.sector, c.ubicacion, c.modelo, c.estado, c.descripcion, c.conecta, c.referencias, c.observaciones, c.foto ? 'Sí' : 'No']; };
-const ENC_CAM = ['Marca monitor', 'Monitor', 'Equipo', 'N° cámara', 'Sector', 'Ubicación exacta', 'Modelo', 'Estado', 'Descripción', 'Sectores que conecta', 'Referencias', 'Observaciones', 'Foto'];
+const filaCamXls = c => { const m = monDe(c) || {}; return [m.marca || '', m.identificacion || '', m.equipo || '', /^\d+$/.test(String(c.numero)) ? +c.numero : String(c.numero), c.sector, c.ubicacion, c.modelo, c.estado, c.descripcion, c.conecta, c.referencias, c.observaciones, fotosDe(c).length]; };
+const ENC_CAM = ['Marca monitor', 'Monitor', 'Equipo', 'N° cámara', 'Sector', 'Ubicación exacta', 'Modelo', 'Estado', 'Descripción', 'Sectores que conecta', 'Referencias', 'Observaciones', 'Fotos'];
 
 /* PDF con pdf-lib */
 const winAnsi = s => String(s ?? '').replace(/[–—]/g, '-').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, '...').replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
@@ -933,9 +968,10 @@ async function pdfCamaras(titulo, cams) {
     if (!primera) c.nueva(); primera = false;
     const m = monDe(cam) || {};
     c.page.drawText(winAnsi(`${m.marca || ''} - Cámara ${cam.numero}`), { x: c.M, y: c.y, size: 16, font: c.fb, color: c.azul }); c.y -= 14;
-    if (cam.foto) {
+    const fsCam = fotosDe(cam);
+    if (fsCam.length) {
       try {
-        const img = await c.pdf.embedJpg(cam.foto);
+        const img = await c.pdf.embedJpg(fsCam[0]);
         const maxW = c.W - 2 * c.M, maxH = 330, k = Math.min(maxW / img.width, maxH / img.height);
         c.page.drawImage(img, { x: c.M, y: c.y - img.height * k, width: img.width * k, height: img.height * k }); c.y -= img.height * k + 14;
       } catch { c.page.drawText('(no se pudo incluir la foto)', { x: c.M, y: c.y - 12, size: 9, font: c.f }); c.y -= 24; }
@@ -948,6 +984,21 @@ async function pdfCamaras(titulo, cams) {
       ls.forEach((l, j) => c.page.drawText(l, { x: c.M + 130, y: c.y - j * 13, size: 10, font: c.f }));
       c.y -= ls.length * 13 + 5;
     }
+    const extra = fsCam.slice(1);
+    if (extra.length) {
+      c.lugar(40); c.y -= 10;
+      c.page.drawText(winAnsi(`Otras fotos del sector (${extra.length})`), { x: c.M, y: c.y, size: 11, font: c.fb, color: c.azul }); c.y -= 14;
+      const gap = 10, w = (c.W - 2 * c.M - gap) / 2, hMax = 170;
+      for (let i = 0; i < extra.length; i += 2) {
+        const par = [];
+        for (const f of extra.slice(i, i + 2)) { try { par.push(await c.pdf.embedJpg(f)); } catch { /* foto ilegible: se omite */ } }
+        if (!par.length) continue;
+        c.lugar(hMax + gap);
+        let alto = 0;
+        par.forEach((img, j) => { const k = Math.min(w / img.width, hMax / img.height), ww = img.width * k, hh = img.height * k; c.page.drawImage(img, { x: c.M + j * (w + gap) + (w - ww) / 2, y: c.y - hh, width: ww, height: hh }); alto = Math.max(alto, hh); });
+        c.y -= alto + gap;
+      }
+    }
   }
   return c.pdf.save();
 }
@@ -959,9 +1010,9 @@ async function generarZip() {
   const camaras = await dbAll('camaras'), telefonos = await dbAll('telefonos'), monitores = await dbAll('monitores');
   const archivos = [], fotos = {};
   const cams = camaras.map(c => {
-    const { foto, ...resto } = c;
-    if (foto) { const ruta = `fotos/camara_${c.id}.jpg`; fotos[ruta] = dataUrlABytes(foto); return { ...resto, foto: ruta }; }
-    return { ...resto, foto: null };
+    const { foto, fotos: _f, ...resto } = c;
+    const rutas = fotosDe(c).map((f, i) => { const ruta = `fotos/camara_${c.id}${i ? '_' + (i + 1) : ''}.jpg`; fotos[ruta] = dataUrlABytes(f); return ruta; });
+    return { ...resto, foto: rutas[0] || null, fotos: rutas };
   });
   const datos = {
     telefonos, camaras: cams,
@@ -1006,12 +1057,17 @@ async function leerZipActualizacion(file) {
   if (await sha256hex(datosTxt) !== manifest.sha256) throw new Error('Los datos del ZIP fueron modificados o están incompletos.');
   try { datos = JSON.parse(datosTxt); } catch { throw new Error('Los datos del ZIP están dañados.'); }
   if (!Array.isArray(datos.camaras) || !Array.isArray(datos.telefonos) || !Array.isArray(datos.monitores)) throw new Error('El ZIP está incompleto.');
-  for (const c of datos.camaras) if (c.foto) c.foto = bytesADataUrl(await leer(c.foto));
+  for (const c of datos.camaras) {
+    const rutas = Array.isArray(c.fotos) && c.fotos.length ? c.fotos : c.foto ? [c.foto] : [];
+    c.fotos = []; for (const r of rutas) c.fotos.push(bytesADataUrl(await leer(r)));
+    c.foto = c.fotos[0] || null;
+  }
   return { manifest, datos };
 }
-const CAMPOS_CAM = ['numero', 'sector', 'ubicacion', 'modelo', 'estado', 'descripcion', 'conecta', 'referencias', 'observaciones', 'foto'];
+const CAMPOS_CAM = ['numero', 'sector', 'ubicacion', 'modelo', 'estado', 'descripcion', 'conecta', 'referencias', 'observaciones', 'fotos'];
 const CAMPOS_TEL = ['tipo', 'numero', 'sector', 'hospital', 'planta', 'color', 'descripcion', 'observaciones', 'pendiente', 'motivo'];
-const difiere = (a, b, campos) => campos.filter(k => b[k] !== undefined && String(a[k] ?? '') !== String(b[k] ?? ''));
+const valCampo = (o, k) => k === 'fotos' ? fotosDe(o).join('|') : String(o[k] ?? '');
+const difiere = (a, b, campos) => campos.filter(k => (k === 'fotos' || b[k] !== undefined) && valCampo(a, k) !== valCampo(b, k));
 function analizarActualizacion({ manifest, datos }, archivo) {
   const monLocal = m => E.mon.find(x => x.id === m.id) || E.mon.find(x => norm(x.marca) === norm(m.marca));
   const mons = datos.monitores.map(m => ({ entrante: m, local: monLocal(m) }));
@@ -1041,7 +1097,7 @@ function analizarActualizacion({ manifest, datos }, archivo) {
   });
   return { archivo, manifest, mons, cams, tels, notas: datos.notas || [] };
 }
-const NOMBRE_CAMPO = { numero: 'número', sector: 'sector', ubicacion: 'ubicación', modelo: 'modelo', estado: 'estado', descripcion: 'descripción', conecta: 'conexiones', referencias: 'referencias', observaciones: 'observaciones', foto: 'foto', tipo: 'tipo', hospital: 'hospital', planta: 'planta', pendiente: 'revisión', motivo: 'motivo' };
+const NOMBRE_CAMPO = { numero: 'número', sector: 'sector', ubicacion: 'ubicación', modelo: 'modelo', estado: 'estado', descripcion: 'descripción', conecta: 'conexiones', referencias: 'referencias', observaciones: 'observaciones', fotos: 'fotos', tipo: 'tipo', hospital: 'hospital', planta: 'planta', pendiente: 'revisión', motivo: 'motivo' };
 function vActualizacion() {
   const u = E.actualizacion;
   if (!u) { setTimeout(() => ir('backup'), 0); return ''; }
@@ -1056,7 +1112,7 @@ function vActualizacion() {
   <section class="card"><h3>Archivo verificado ✔</h3><ul class="det">
     <li><b>Archivo:</b> ${esc(u.archivo)}</li><li><b>Generado por:</b> ${esc(u.manifest.origen?.nombre || '—')} (${esc(u.manifest.origen?.codigo || '')})</li><li><b>Fecha:</b> ${esc(fFecha(u.manifest.fecha))}</li></ul></section>
   <section class="card"><h3>Resumen</h3><ul class="det">
-    <li><b>Cámaras nuevas:</b> ${nuevasC.length} (con ${nuevasC.filter(x => x.entrante.foto).length} fotos)</li>
+    <li><b>Cámaras nuevas:</b> ${nuevasC.length} (con ${nuevasC.reduce((n, x) => n + fotosDe(x.entrante).length, 0)} fotos)</li>
     <li><b>Cámaras modificadas:</b> ${modC.length}</li><li><b>Cámaras sin cambios:</b> ${cuenta(u.cams, 'igual')}</li>
     <li><b>Teléfonos nuevos:</b> ${cuenta(u.tels, 'nueva')}</li><li><b>Teléfonos modificados:</b> ${modT.length}</li><li><b>Teléfonos sin cambios:</b> ${cuenta(u.tels, 'igual')}</li>
     ${monNuevos ? `<li><b>Monitores nuevos:</b> ${monNuevos} (sin contraseña)</li>` : ''}</ul>
@@ -1081,7 +1137,7 @@ async function aplicarActualizacion() {
     if (!x.aplicar) continue;
     const monitorId = mapNuevo.get(x.monId) || x.monId;
     if (x.estado === 'nueva') { camsPut.push({ ...x.entrante, id: ids.has(x.entrante.id) ? uid('c') : x.entrante.id, monitorId }); nC++; }
-    else { const upd = { ...x.local }; CAMPOS_CAM.forEach(k => upd[k] = x.entrante[k] ?? null); upd.modificado = x.entrante.modificado || ahora(); camsPut.push(upd); mC++; }
+    else { const upd = { ...x.local }; CAMPOS_CAM.forEach(k => upd[k] = x.entrante[k] ?? null); upd.fotos = fotosDe(x.entrante); upd.foto = upd.fotos[0] || null; upd.modificado = x.entrante.modificado || ahora(); camsPut.push(upd); mC++; }
   }
   const idsT = new Set(E.tel.map(t => t.id));
   for (const x of u.tels) {
@@ -1168,7 +1224,7 @@ const ACC = {
   },
   async borrarCam(id) {
     const c = E.cam.find(x => x.id === id); if (!c) return;
-    if (!await confirmar('Eliminar cámara', `¿Eliminar ${nomCam(c)} con su foto y descripción? Podrás recuperarla desde la Papelera.`, 'Eliminar', true)) return;
+    if (!await confirmar('Eliminar cámara', `¿Eliminar ${nomCam(c)} con sus fotos y descripción? Podrás recuperarla desde la Papelera.`, 'Eliminar', true)) return;
     await aPapelera('camara', c); await dbDel('camaras', id); await registrar('Cámara eliminada', nomCam(c));
     await cargar(); toast('Enviada a la papelera'); ir('camaras');
   },
@@ -1273,24 +1329,38 @@ function montar(h) {
     await cargar(); toast('Guardado'); history.back();
   };
 
+  const car = $('.carrusel');
+  if (car) {
+    const ct = $('#carcont'), tiras = $$('.tira');
+    car.onscroll = () => {
+      const i = Math.round(car.scrollLeft / Math.max(1, car.clientWidth));
+      if (ct) ct.textContent = `${i + 1} / ${tiras.length}`;
+      tiras.forEach((t, k) => { t.classList.toggle('act', k === i); if (k === i) t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+    };
+  }
+
   const fc = $('#fcam');
   if (fc) {
-    pintarFoto();
+    pintarFotos();
     $$('[data-foto]', fc).forEach(inp => inp.onchange = async () => {
-      const f = inp.files[0]; inp.value = ''; if (!f) return;
-      try { E.fotoTemp = await comprimirFoto(f); pintarFoto(); } catch (e) { avisar('Foto', e.message); }
+      const files = [...inp.files]; inp.value = ''; if (!files.length) return;
+      const libres = MAX_FOTOS - E.fotosTemp.length;
+      if (libres <= 0) return avisar('Fotos', `Cada cámara admite hasta ${MAX_FOTOS} fotos. Quitá alguna para agregar otra.`);
+      let errores = 0;
+      for (const f of files.slice(0, libres)) { try { E.fotosTemp.push(await comprimirFoto(f)); } catch { errores++; } pintarFotos(); }
+      const sobran = Math.max(0, files.length - libres);
+      if (sobran || errores) avisar('Fotos', [sobran ? `Se agregaron ${libres} fotos: el máximo por cámara es ${MAX_FOTOS}.` : '', errores ? `${errores} imagen(es) no se pudieron leer.` : ''].filter(Boolean).join('\n'));
+      else toast(files.length > 1 ? `${files.length} fotos agregadas` : 'Foto agregada');
     });
-    $('#prevfoto').onclick = () => E.fotoTemp && zoomFoto(E.fotoTemp);
-    $('#quitarfoto').onclick = async () => { if (await confirmar('Quitar foto', 'Se quita la foto pero la cámara sigue registrada.', 'Quitar')) { E.fotoTemp = null; pintarFoto(); } };
     fc.onsubmit = async e => {
       e.preventDefault();
       const id = fc.dataset.id, fd = Object.fromEntries(new FormData(fc));
       const previo = E.cam.find(c => c.id === id);
-      const c = { ...(previo || { id: uid('c'), creado: ahora() }), monitorId: fd.monitorId, numero: idCam(fd.numero), sector: fd.sector.trim(), ubicacion: fd.ubicacion.trim(), modelo: fd.modelo.trim(), estado: fd.estado, descripcion: fd.descripcion.trim(), conecta: fd.conecta.trim(), referencias: fd.referencias.trim(), observaciones: fd.observaciones.trim(), foto: E.fotoTemp, modificado: ahora() };
+      const c = { ...(previo || { id: uid('c'), creado: ahora() }), monitorId: fd.monitorId, numero: idCam(fd.numero), sector: fd.sector.trim(), ubicacion: fd.ubicacion.trim(), modelo: fd.modelo.trim(), estado: fd.estado, descripcion: fd.descripcion.trim(), conecta: fd.conecta.trim(), referencias: fd.referencias.trim(), observaciones: fd.observaciones.trim(), fotos: [...E.fotosTemp], foto: E.fotosTemp[0] || null, modificado: ahora() };
       const dup = E.cam.find(x => x.id !== c.id && x.monitorId === c.monitorId && idCam(x.numero) === idCam(c.numero));
       if (dup) return avisar('Cámara repetida', `Ya existe la cámara ${c.numero} en el monitor ${monDe(c)?.marca}. Cada monitor tiene su propia numeración: revisá el número o el monitor.`);
       try { await dbPut('camaras', c); } catch (err) { return avisar('No se pudo guardar', 'Puede faltar espacio en el dispositivo. ' + err.message); }
-      await registrar(previo ? 'Cámara modificada' : 'Cámara registrada', nomCam(c) + (previo && previo.foto !== c.foto ? ' (foto actualizada)' : ''));
+      await registrar(previo ? 'Cámara modificada' : 'Cámara registrada', nomCam(c) + (previo && fotosDe(previo).join('|') !== c.fotos.join('|') ? ' (fotos actualizadas)' : ''));
       await cargar(); toast('Guardado'); location.replace('#camara-' + c.id);
     };
   }
